@@ -1,6 +1,7 @@
 # Math Tutor Application — Design Proposal
 
 Status: Draft for discussion  
+Implementation note: The current local milestone uses live model responses only. The offline algebra demo and its local solver/checker have been removed; independent verification below remains proposed future work.  
 Date: October 7, 2026
 
 ## 1. Purpose
@@ -226,18 +227,32 @@ The backend should normalize model output into an application-owned format:
 
 ```json
 {
-  "session_id": "session_123",
-  "response_type": "solution",
-  "message": "Subtract 3 from both sides, then divide by 2. This gives x = 4.",
-  "steps": [],
-  "final_answer": "x = 4",
-  "verification": {
-    "status": "verified",
-    "checked_claims": ["2x + 3 = 11 is equivalent to 2x = 8", "2x = 8 is equivalent to x = 4", "x = 4 satisfies the original equation"]
-  },
-  "suggested_actions": ["check_step", "explain_step", "show_solution"]
+  "kind": "solution",
+  "title": "Isolate the variable",
+  "formatted_problem": [
+    {"type": "text", "value": "Solve "},
+    {"type": "inline_math", "value": "2x + 3 = 11"}
+  ],
+  "intro": [{"type": "text", "value": "Apply the same operation to both sides."}],
+  "steps": [{"content": [
+    {"type": "text", "value": "Subtract "},
+    {"type": "inline_math", "value": "3"},
+    {"type": "text", "value": " from both sides:"},
+    {"type": "display_math", "value": "2x = 8"}
+  ]}],
+  "answer": [
+    {"type": "text", "value": "Therefore, "},
+    {"type": "inline_math", "value": "x = 4"},
+    {"type": "text", "value": "."}
+  ],
+  "closing": []
 }
 ```
+
+The model-formatted problem and every explanatory field (`formatted_problem`, `intro`, each step's `content`, `answer`, and `closing`) contains ordered segments. `line_break` and `paragraph_break` segments (with empty values) insert explicit new lines and paragraph spacing in any content field. `display_math` creates a separate equation block and can contain aligned multi-line LaTeX. The model chooses layout within a step as well as between steps. `text` preserves prose, spaces, and punctuation; `inline_math` and `display_math` contain LaTeX without delimiters. Fields can be entirely text, entirely mathematics, or mixed. An empty array means no content. The renderer follows these explicit types and never guesses based on words, symbols, or successful TeX parsing. The title remains plain text. The “We’re working on” box uses the model’s `formatted_problem` segments from the initial tutoring response. Formatting must preserve the original problem’s meaning and ambiguity; the original learner input remains the source for solving, verification, and follow-ups. The existing tutor API call returns this formatting alongside the explanation, avoiding a separate model request. Invalid TeX falls back to escaped literal text.
+
+The backend validates segment types and content lengths before display, then attaches verification metadata separately. Flattening segment values for the basic answer checker does not certify surrounding prose or explanation steps; unsupported answer forms remain unverified.
+
 
 Allowed verification states are `verified`, `partially_verified`, `unverified`, and `not_applicable`. The backend assigns this status based on actual checks; the model cannot assign it. A response is `verified` only when all mathematical claims in that response are covered by successful checks. Mathematical verification does not certify the clarity or teaching quality of the explanation.
 
