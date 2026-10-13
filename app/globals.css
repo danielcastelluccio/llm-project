@@ -9,3 +9,30 @@
 .paragraph-break{display:block;height:.9em}.math-display{margin:.65em 0}.math-display:first-child{margin-top:0}.math-display:last-child{margin-bottom:0}
 
 .setup-note{margin-top:22px;font-size:12px;line-height:1.8;color:var(--muted)}
+
+.photo-upload-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px dashed var(--border);
+  background: #fbfcf8;
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 12px;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.photo-upload-button:hover:not(:disabled) {
+  background: #f2f5ed;
+  border-color: #cbd5c1;
+}
+
+.photo-upload-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

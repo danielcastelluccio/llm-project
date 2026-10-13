@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {plainText} from '../lib/tutor/contract.ts';
 import {POST} from '../app/api/tutor/route.ts';
+import {transcribeMathImage} from '../lib/tutor/vision.ts';
 const request=body=>new Request('http://localhost/api/tutor',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost'},body:JSON.stringify(body)});
 const body={problem:'2x+3=11',message:'Explain this problem.',history:[]};
 const result={kind:'solution',title:'Solve',formatted_problem:[{type:'inline_math',value:'2x+3=11'}],intro:[],steps:[],answer:[{type:'display_math',value:'x = 4'}],closing:[]};
@@ -39,4 +40,18 @@ test('malformed symbol formatting is retried once and corrected',async()=>{
 });
 test('persistent malformed symbol formatting is withheld after one retry',async()=>{
  let calls=0;await withProvider(async()=>{calls++;return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({...result,intro:[{type:'text',value:'where }a{ is the height'}]})}]}]});},async()=>{const res=await POST(request(body));assert.equal(res.status,503);assert.equal(calls,2);assert.match((await res.json()).error,/malformed formatting/);});
+});
+test('transcribeMathImage sends Responses API request with input_image and extracts text',async()=>{
+ await withProvider(async(url,options)=>{
+  assert.equal(url,'https://api.openai.com/v1/responses');
+  const sent=JSON.parse(options.body);
+  assert.equal(sent.model,'gpt-6-luna');
+  assert.equal(sent.store,false);
+  assert.equal(sent.input[0].content[1].type,'input_image');
+  assert.match(sent.input[0].content[1].image_url,/^data:image\/png;base64,/);
+  return Response.json({status:'completed',output:[{content:[{type:'output_text',text:'2x + 5 = 15'}]}]});
+ },async()=>{
+  const text=await transcribeMathImage('fakebase64','image/png');
+  assert.equal(text,'2x + 5 = 15');
+ });
 });
