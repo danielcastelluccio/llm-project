@@ -1,6 +1,6 @@
 # Math Tutor
 
-First milestone: typed math problems, full explanations, follow-up questions, and model-directed text/math formatting.
+First milestone: typed and photographed math problems, full explanations, follow-up questions, and model-directed text/math formatting.
 
 The application lives at the repository root. See [DESIGN.md](DESIGN.md) for the broader roadmap.
 
@@ -25,7 +25,7 @@ The adapter uses the OpenAI Responses API with structured output, `store: false`
 
 The model supplies explanations and final answers. The backend validates the response structure; no local mathematical solver, independent answer checker, or offline fallback is included.
 
-This milestone does not implement photos, full work checking, practice generation, accounts, persistent history, or interactive graphs. Those remain in the design roadmap. Before public deployment with a paid API key, add persistent rate limits and a usage budget; the local server listens on loopback only.
+This milestone does not implement full work checking, practice generation, accounts, persistent history, or interactive graphs. Those remain in the design roadmap. Before public deployment with a paid API key, add persistent rate limits and a usage budget; the local server listens on loopback only.
 
 ## Checks
 
@@ -43,6 +43,12 @@ API documentation: [Structured outputs](https://developers.openai.com/api/docs/g
 
 The model returns typed segments in `formatted_problem`, `intro`, each step's `content`, `answer`, and `closing`: `{ "type": "text" | "inline_math" | "display_math" | "line_break" | "paragraph_break", "value": "..." }`. Prose is never automatically parsed as math. The same renderer supports pure prose, pure mathematics, and mixed content throughout an explanation and its final answer. Math values use LaTeX without delimiters; text values preserve spaces and punctuation.
 
-The problem context box uses `formatted_problem` from the initial model response. The original typed problem remains unchanged for solving and follow-ups; formatting is included in the same API call as the explanation.
+The problem context box uses `formatted_problem` from the latest model response, incorporating explicit learner corrections. The original submission remains unchanged for solving and follow-ups; formatting is included in the same API call as the explanation.
 
 Layout is also model-directed: `line_break` and `paragraph_break` segments have an empty `value` and insert a new line or paragraph gap. `display_math` puts equations on their own lines and supports aligned multi-line LaTeX. These work within steps, explanations, formatted problems, and final answers.
+
+## Photo and text submissions
+
+Attach one JPEG, PNG, or WebP photo (up to 5 MB), optionally add text such as “Explain question 3,” then select **Explain my problem**. Selecting a file only creates a local preview; it does not transcribe the photo into the textarea or call the model. The tutoring request sends the original image and accompanying text together. The response presents its interpretation in **We’re working on**, followed by an explanation or a clarification question if the image is ambiguous.
+
+Photos stay in browser memory for the current conversation and are resent with follow-ups so the tutor can re-examine the original. Removing or replacing the draft attachment does not change an existing conversation. New problem clears the photo and conversation. Images are not persisted to disk. Image input and resending photos incur provider usage costs.

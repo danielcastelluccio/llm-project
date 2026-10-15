@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {plainText} from '../lib/tutor/contract.ts';
 import {POST} from '../app/api/tutor/route.ts';
-import {transcribeMathImage} from '../lib/tutor/vision.ts';
 const request=body=>new Request('http://localhost/api/tutor',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost'},body:JSON.stringify(body)});
 const body={problem:'2x+3=11',message:'Explain this problem.',history:[]};
 const result={kind:'solution',title:'Solve',formatted_problem:[{type:'inline_math',value:'2x+3=11'}],intro:[],steps:[],answer:[{type:'display_math',value:'x = 4'}],closing:[]};
@@ -41,17 +40,23 @@ test('malformed symbol formatting is retried once and corrected',async()=>{
 test('persistent malformed symbol formatting is withheld after one retry',async()=>{
  let calls=0;await withProvider(async()=>{calls++;return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({...result,intro:[{type:'text',value:'where }a{ is the height'}]})}]}]});},async()=>{const res=await POST(request(body));assert.equal(res.status,503);assert.equal(calls,2);assert.match((await res.json()).error,/malformed formatting/);});
 });
-test('transcribeMathImage sends Responses API request with input_image and extracts text',async()=>{
- await withProvider(async(url,options)=>{
-  assert.equal(url,'https://api.openai.com/v1/responses');
-  const sent=JSON.parse(options.body);
-  assert.equal(sent.model,'gpt-6-luna');
-  assert.equal(sent.store,false);
-  assert.equal(sent.input[0].content[1].type,'input_image');
-  assert.match(sent.input[0].content[1].image_url,/^data:image\/png;base64,/);
-  return Response.json({status:'completed',output:[{content:[{type:'output_text',text:'2x + 5 = 15'}]}]});
- },async()=>{
-  const text=await transcribeMathImage('fakebase64','image/png');
-  assert.equal(text,'2x + 5 = 15');
- });
+
+function photoRequest(problem='',history=[]){
+ const form=new FormData();form.set('problem',problem);form.set('message','Explain this problem.');form.set('history',JSON.stringify(history));form.set('image',new File(['photo-bytes'],'question.png',{type:'image/png'}));
+ return new Request('http://localhost/api/tutor',{method:'POST',body:form});
+}
+test('photo-only submission sends the original image directly to the tutor',async()=>{
+ await withProvider(async(_url,options)=>{
+  const sent=JSON.parse(options.body);assert.equal(sent.input[0].content[0].type,'input_text');assert.match(sent.input[0].content[0].text,/\(none\)/);
+  assert.equal(sent.input[0].content[1].type,'input_image');assert.equal(sent.input[0].content[1].image_url,'data:image/png;base64,'+Buffer.from('photo-bytes').toString('base64'));
+  assert.match(sent.instructions,/interpret the original photo and accompanying text TOGETHER/i);
+  return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify(result)}]}]});
+ },async()=>{const res=await POST(photoRequest());assert.equal(res.status,200);assert.deepEqual((await res.json()).response.formatted_problem,result.formatted_problem);});
+});
+test('photo plus text selection and follow-up corrections retain both original inputs',async()=>{
+ const history=[{role:'user',content:'Explain question 3.'},{role:'assistant',content:JSON.stringify(result)}];
+ await withProvider(async(_url,options)=>{
+  const sent=JSON.parse(options.body);assert.match(sent.input[0].content[0].text,/Explain question 3/);assert.equal(sent.input[0].content[1].type,'input_image');assert.deepEqual(sent.input.slice(1,3),history);
+  return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({...result,kind:'clarification',steps:[],answer:[]})}]}]});
+ },async()=>{const res=await POST(photoRequest('Explain question 3.',history));assert.equal(res.status,200);assert.equal((await res.json()).response.kind,'clarification');});
 });

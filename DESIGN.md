@@ -82,9 +82,11 @@ Use graphs as evidence for intuition, not as a proof of equality or completeness
 
 ### Photo input
 
-The learner can upload a JPEG, PNG, or WebP photo of a printed problem or legible handwritten problem or solution. The interface previews the image and lets the learner crop or rotate it before submitting. For an image containing several problems, the learner selects the relevant region or identifies the problem to use.
+The learner can attach a JPEG, PNG, or WebP photo and optionally type context or a question. A local preview supports removing or replacing the photo; selecting it does not invoke transcription or overwrite the text input. Submit the photo and text together when the learner selects **Explain my problem**.
 
-A vision-capable model transcribes the selected content into editable text and mathematical notation. Display the transcription for confirmation before solving or grading; flag uncertain symbols and ask targeted questions when necessary. The learner can correct the problem and attempted work separately. Poor image quality should prompt a clearer photo or typed input rather than a guessed solution. Transcription confirmation establishes what the learner intended to submit; it does not verify the mathematics.
+A vision-capable tutor interprets the combined submission and returns its interpretation in **We’re working on**, using the same typed text/math segments as explanations. Typed context can select a question from a worksheet or identify an attempted solution to discuss. Unreadable symbols, missing information, conflicting instructions, or multiple unselected problems should produce a clarification question rather than an assumed solution. Learners can correct the interpretation through follow-ups.
+
+Keep the original submitted photo and accompanying text available for follow-ups, separately from the next draft. Reflect explicit corrections in the displayed interpretation. The current implementation holds the photo in browser memory and resends it with follow-ups; durable photo storage is deferred. Crop and rotate controls remain future enhancements.
 
 ### Checking a complete solution
 
@@ -149,7 +151,7 @@ The answer is `x = 4`. The method is to undo addition, then multiplication.
 | F6 | Verify supported results and distinguish verified from unverified output. | MVP |
 | F7 | Handle malformed input, unsupported problems, and service failures clearly. | MVP |
 | F8 | Allow learners to flag incorrect or confusing feedback. | MVP |
-| F9 | Upload and preview a photo, crop or rotate it, and confirm editable problem/work transcription before solving or checking. | MVP |
+| F9 | Attach and preview a photo with optional text; submit both together and display the model’s interpretation, asking clarification when needed. | MVP |
 | F10 | Generate one to five similar practice problems with relative difficulty selection, answer feedback, optional hints, and revealable solutions. | MVP |
 | F11 | Provide user accounts and save problems, explanations, practice attempts, and progress across visits. | MVP |
 | F12 | Browse and search personal history by topic, date, and completion status; reopen a problem for review. | MVP |

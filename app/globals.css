@@ -35,4 +35,4 @@
 .photo-upload-button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
+}.photo-attachment{display:flex;align-items:center;gap:10px;padding:10px;margin-bottom:14px;border:1px solid var(--border);border-radius:8px;background:#f7f9f2}.photo-attachment img{width:64px;height:64px;object-fit:contain;background:white;border-radius:5px}.photo-attachment>div{flex:1;min-width:0}.photo-attachment strong{display:block;font-size:11px;overflow-wrap:anywhere}.photo-attachment span{display:block;font-size:10px;color:var(--muted);margin-top:5px}.photo-attachment button{border:0;background:transparent;color:var(--muted);padding:6px}.interpretation-note{font-size:11px;line-height:1.7;color:var(--muted);margin:0 0 12px}

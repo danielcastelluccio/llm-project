@@ -1,58 +1,48 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
+import { readApiResponse } from '../lib/http';
+import { imageUploadError } from '../lib/uploads/limits';
 import { RichContent } from '../components/MathText';
-import { ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, LoaderCircle, Plus, Sparkles, GraduationCap, Camera } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X } from 'lucide-react';
 import type { TutorResponse, Turn } from '../lib/tutor/contract';
 type Result = { response: TutorResponse };
 export default function Home() {
-    const [transcribing, setTranscribing] = useState(false);
+    const [photo, setPhoto] = useState<File|null>(null);
+    const [preview, setPreview] = useState('');
+    const [activePhoto, setActivePhoto] = useState<File|null>(null);
+    useEffect(() => {
+        if (!photo) { setPreview(''); return; }
+        const url = URL.createObjectURL(photo); setPreview(url);
+        return () => URL.revokeObjectURL(url);
+    }, [photo]);
     const fileInputRef = useRef<HTMLInputElement>
         (null);
     const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null);
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
-    async function send(nextProblem: string, message: string, history: Turn[]) {
+    async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null) {
         setBusy(true); setError(''); try {
-            const res = await fetch('/api/tutor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ problem: nextProblem, message, history }) }); const data = await res.json() as Result & { error?: string }; if (!res.ok) throw Error(data.error || 'Could not get an explanation.');
-            setActiveProblem(nextProblem); setResults(prev => history.length ? [...prev, data] : [data]); setTurns([...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data.response) }]); setQuestion('');
+            let options: RequestInit;
+            if (image) {
+                const form = new FormData();
+                form.set('problem', nextProblem); form.set('message', message);
+                form.set('history', JSON.stringify(history)); form.set('image', image);
+                options = {method: 'POST', body: form};
+            } else {
+                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({problem: nextProblem, message, history})};
+            }
+            const res = await fetch('/api/tutor', options); const data = await readApiResponse<Result>(res, 'Could not get an explanation.');
+            setActiveProblem(nextProblem); setActivePhoto(image); setResults(prev => history.length ? [...prev, data] : [data]); setTurns([...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data.response) }]); setQuestion('');
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not get an explanation.'); } finally { setBusy(false); }
     }
-    function reset() { setActiveProblem(''); setResults([]); setTurns([]); setQuestion(''); setError(''); setProblem(''); }
+    function reset() { setActiveProblem(''); setResults([]); setTurns([]); setQuestion(''); setError(''); setProblem(''); setPhoto(null); setActivePhoto(null); }
 
-    async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
-        if (!file) return;
-
-        // Reset file input value so selecting the same file again triggers onChange
         e.target.value = '';
-
-        setTranscribing(true);
-        setError('');
-
-        try {
-            const formData = new FormData();
-            formData.append('image', file);
-
-            const res = await fetch('/api/transcribe', {
-                method: 'POST',
-                body: formData,
-            });
-            const data = (await res.json()) as { transcription?: string; error?: string };
-
-            if (!res.ok) {
-                throw new Error(data.error || 'Failed to transcribe image.');
-            }
-
-            if (data.transcription) {
-                // Automatically fill the textarea with the extracted problem
-                setProblem(data.transcription);
-            } else {
-                setError('Could not detect any math problem in this photo. Please try a clearer photo or type it directly.');
-            }
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Could not transcribe image.');
-        } finally {
-            setTranscribing(false);
-        }
+        if (!file) return;
+        const validationError = imageUploadError(file);
+        if (validationError) { setError(validationError); return; }
+        setPhoto(file); setError('');
     }
     const examples = ['2x + 3 = 11', 'x^2 - 5x + 6 = 0', '3(x - 2) = 12'];
     return (
@@ -112,9 +102,9 @@ export default function Home() {
                                 <span className="number">01</span>
                                 <h2>Your problem</h2>
                             </div>
-                            <p className="help-text">Type the question or snap a photo of it.</p>
+                            <p className="help-text">Add a photo, type a question, or use both.</p>
 
-                            <form onSubmit={e => { e.preventDefault(); send(problem, 'Explain this problem with a full solution.', []); }}>
+                            <form onSubmit={e => { e.preventDefault(); send(problem, 'Explain this problem with a full solution.', [], photo); }}>
                                 {/* Hidden file input supporting mobile camera capture */}
                                 <input
                                     ref={fileInputRef}
@@ -123,7 +113,7 @@ export default function Home() {
                                     capture="environment"
                                     className="sr-only"
                                     onChange={handleImageUpload}
-                                    disabled={busy || transcribing}
+                                    disabled={busy}
                                 />
 
                                 {/* Photo upload button */}
@@ -131,29 +121,25 @@ export default function Home() {
                                     type="button"
                                     className="photo-upload-button"
                                     onClick={() => fileInputRef.current?.click()}
-                                    disabled={busy || transcribing || configured !== true}
+                                    disabled={busy || configured !== true}
                                 >
-                                    {transcribing ? (
-                                        <>
-                                            <LoaderCircle className="spin" size={15} />
-                                            <span>Reading photo…</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Camera size={15} />
-                                            <span>Snap or upload photo</span>
-                                        </>
-                                    )}
+                                    <Camera size={15} />
+                                    <span>{photo ? 'Replace photo' : 'Attach a photo'}</span>
                                 </button>
 
+                                {photo && <div className="photo-attachment">
+                                    {preview && <img src={preview} alt="Attached math problem" />}
+                                    <div><strong>{photo.name}</strong><span>Ready to send with your question</span></div>
+                                    <button type="button" aria-label="Remove attached photo" disabled={busy} onClick={() => setPhoto(null)}><X size={16}/></button>
+                                </div>}
                                 <label htmlFor="problem" className="sr-only">Math problem</label>
                                 <textarea
                                     id="problem"
-                                    placeholder="e.g. Solve 2x + 3 = 11"
+                                    placeholder={photo ? "Optional: e.g. Explain question 3, or check my working." : "Type a problem, or attach a photo above."}
                                     maxLength={3000}
                                     value={problem}
                                     onChange={e => setProblem(e.target.value)}
-                                    disabled={busy || transcribing}
+                                    disabled={busy}
                                 />
                                 <div className="input-caption">
                                     <span>Use ^ for powers, / for fractions</span>
@@ -162,7 +148,7 @@ export default function Home() {
 
                                 <button
                                     className="primary-button"
-                                    disabled={busy || transcribing || configured !== true || !problem.trim()}
+                                    disabled={busy || configured !== true || (!problem.trim() && !photo)}
                                 >
                                     {busy ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}
                                     {busy ? 'Working through it…' : 'Explain my problem'}
@@ -177,7 +163,7 @@ export default function Home() {
                                         key={example}
                                         disabled={busy || configured !== true}
                                         onClick={() => {
-                                            setProblem(example);
+                                            setProblem(example); setPhoto(null);
                                             send(example, 'Explain this problem with a full solution.', []);
                                         }}
                                     >
@@ -225,8 +211,9 @@ export default function Home() {
                             {results.length > 0 && (
                                 <div className="problem-context">
                                     <p className="eyebrow">WE’RE WORKING ON</p>
+                                    {activePhoto && <p className="interpretation-note">Our interpretation of your photo and text. If something was misread, tell the tutor below.</p>}
                                     <div className="problem-text">
-                                        <RichContent content={results[0].response.formatted_problem} />
+                                        <RichContent content={results[results.length - 1].response.formatted_problem} />
                                     </div>
                                 </div>
                             )}
@@ -292,11 +279,11 @@ export default function Home() {
                                     <button
                                         className="suggestion"
                                         disabled={busy}
-                                        onClick={() => send(activeProblem, 'Why does this method work?', turns)}
+                                        onClick={() => send(activeProblem, 'Why does this method work?', turns, activePhoto)}
                                     >
                                         Why does this method work? <ArrowUpRight size={14} />
                                     </button>
-                                    <form onSubmit={e => { e.preventDefault(); send(activeProblem, question, turns); }}>
+                                    <form onSubmit={e => { e.preventDefault(); send(activeProblem, question, turns, activePhoto); }}>
                                         <label htmlFor="question" className="sr-only">Follow-up question</label>
                                         <input
                                             id="question"
@@ -316,7 +303,7 @@ export default function Home() {
                     </div>
 
                     <footer>
-                        Your questions are welcome here. <span>First milestone · Typed problems & conversational explanations</span>
+                        Your questions are welcome here. <span>Photos, text & conversational explanations</span>
                     </footer>
                 </main>
             </div>
