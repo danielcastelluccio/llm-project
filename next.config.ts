@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   // Multipart uploads pass through Vinext’s server-action body reader before routing.
-  // Allow the 5 MB image limit plus multipart boundaries and headers.
-  experimental: {serverActions: {bodySizeLimit: "6mb"}},
+  // Allow two 5 MB work-check photos plus multipart boundaries and text.
+  experimental: {serverActions: {bodySizeLimit: "12mb"}},
 };
 
 export default nextConfig;

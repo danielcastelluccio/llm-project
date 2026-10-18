@@ -5,15 +5,10 @@ export type Content = ContentPart[];
 export type TutorResponse = {kind:'solution'|'clarification'|'explanation';title:string;formatted_problem:Content;intro:Content;steps:{content:Content}[];answer:Content;closing:Content};
 export type TutorImage={dataUrl:string};
 export type Turn={role:'user'|'assistant';content:string};
-const contentSchema={type:'array',items:{type:'object',additionalProperties:false,required:['type','value'],properties:{type:{type:'string',enum:['text','inline_math','display_math','line_break','paragraph_break']},value:{type:'string'}}}};
+export const contentSchema={type:'array',items:{type:'object',additionalProperties:false,required:['type','value'],properties:{type:{type:'string',enum:['text','inline_math','display_math','line_break','paragraph_break']},value:{type:'string'}}}};
 export const schema={type:'object',additionalProperties:false,required:['kind','title','formatted_problem','intro','steps','answer','closing'],properties:{kind:{type:'string',enum:['solution','clarification','explanation']},title:{type:'string'},formatted_problem:contentSchema,intro:contentSchema,steps:{type:'array',items:{type:'object',additionalProperties:false,required:['content'],properties:{content:contentSchema}}},answer:contentSchema,closing:contentSchema}};
 export function plainText(content:Content):string {return content.map(part=>part.type==='line_break'?'\n':part.type==='paragraph_break'?'\n\n':part.value).join('');}
-export function validateResponse(value:unknown):TutorResponse {
-  if(!value || typeof value!=='object')throw Error('Invalid tutor response');
-  const v=value as Record<string,unknown>;
-  if(!['solution','clarification','explanation'].includes(String(v.kind)))throw Error('Invalid response kind');
-  if(typeof v.title!=='string'||v.title.length>500)throw Error('Invalid title');
-  function checkContent(value:unknown):void {
+export function validateContent(value:unknown):asserts value is Content {
     if(!Array.isArray(value)||value.length>100)throw Error('Invalid content segments');
     let length=0;
     for(const part of value){
@@ -24,15 +19,21 @@ export function validateResponse(value:unknown):TutorResponse {
     if(length>8000)throw Error('Content is too long');
     if(/}[A-Za-z]\{/.test(plainText(value as Content)))throw new ResponseFormattingError('Invalid formatting: reversed braces around a symbol. Use a bare symbol in its own inline_math segment and plain prose in text segments.');
   }
-  for(const field of ['formatted_problem','intro','answer','closing'])checkContent(v[field]);
+
+export function validateResponse(value:unknown):TutorResponse {
+  if(!value || typeof value!=='object')throw Error('Invalid tutor response');
+  const v=value as Record<string,unknown>;
+  if(!['solution','clarification','explanation'].includes(String(v.kind)))throw Error('Invalid response kind');
+  if(typeof v.title!=='string'||v.title.length>500)throw Error('Invalid title');
+  for(const field of ['formatted_problem','intro','answer','closing'])validateContent(v[field]);
   if(!(v.formatted_problem as Content).length||!plainText(v.formatted_problem as Content).trim())throw Error('Missing formatted problem');
   if(!Array.isArray(v.steps)||v.steps.length>20)throw Error('Invalid steps');
-  for(const step of v.steps){if(!step||Object.keys(step).some(key=>key!=='content'))throw Error('Invalid step');checkContent(step.content);}
+  for(const step of v.steps){if(!step||Object.keys(step).some(key=>key!=='content'))throw Error('Invalid step');validateContent(step.content);}
   return v as unknown as TutorResponse;
 }
 export function validateRequest(body:unknown,hasImage=false):{problem:string;message:string;history:Turn[]} {
   if(!body||typeof body!=='object')throw Error('Invalid request');const b=body as Record<string,unknown>;
-  if(typeof b.problem!=='string'||(!b.problem.trim()&&!hasImage)||b.problem.length>3000)throw Error('Enter a problem or attach a photo. Text must be at most 3,000 characters.');
+  if(typeof b.problem!=='string'||(!b.problem.trim()&&!hasImage)||b.problem.length>9000)throw Error('Enter a problem or attach a photo. Text must be at most 9,000 characters.');
   if(typeof b.message!=='string'||!b.message.trim()||b.message.length>3000)throw Error('Enter a message of up to 3,000 characters.');
   if(!Array.isArray(b.history)||b.history.length>20)throw Error('Conversation is too long. Start a new problem.');
   let total=0;const history:Turn[]=b.history.map(t=>{if(!t||!['user','assistant'].includes(t.role)||typeof t.content!=='string'||t.content.length>12000)throw Error('Invalid conversation.');total+=t.content.length;return {role:t.role,content:t.content};});

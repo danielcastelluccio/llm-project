@@ -82,7 +82,7 @@ Use graphs as evidence for intuition, not as a proof of equality or completeness
 
 ### Photo input
 
-The learner can attach a JPEG, PNG, or WebP photo and optionally type context or a question. A local preview supports removing or replacing the photo; selecting it does not invoke transcription or overwrite the text input. Submit the photo and text together when the learner selects **Explain my problem**.
+The learner can attach a JPEG, PNG, or WebP photo and optionally type context or a question. A local preview supports removing or replacing the photo; selecting it does not invoke transcription or overwrite the text input. Submit the photo and text together when the learner selects **Explain & check**.
 
 A vision-capable tutor interprets the combined submission and returns its interpretation in **We’re working on**, using the same typed text/math segments as explanations. Typed context can select a question from a worksheet or identify an attempted solution to discuss. Unreadable symbols, missing information, conflicting instructions, or multiple unselected problems should produce a clarification question rather than an assumed solution. Learners can correct the interpretation through follow-ups.
 
@@ -90,11 +90,11 @@ Keep the original submitted photo and accompanying text available for follow-ups
 
 ### Checking a complete solution
 
-The learner supplies the original problem and their attempted solution, using text or a confirmed photo transcription. Preserve the order and labels of their steps so feedback can point to a specific line.
+The learner supplies the original problem and their attempted solution, using text, photos, or both. Preserve the order and labels of their steps so feedback can point to a specific line.
 
 Check each assessable transformation against the preceding step and the original problem, including domain restrictions. Accept valid alternative methods and equivalent notation. Mark steps as correct, incorrect, or unable to assess; missing reasoning is not automatically a mathematical error. Identify the earliest established error, explain why it fails, and offer a correction or hint. Treat later steps that depend on that error as dependent work rather than independent mistakes.
 
-If all assessed steps are valid, check the final answer and whether the solution is complete. A correct final answer does not validate an incorrect derivation. When a transition is unclear or cannot be verified, ask for clarification or state the uncertainty instead of asserting that it is wrong. Full corrected solutions remain available on request.
+If all assessed steps are valid, check the final answer and whether the solution is complete. A correct final answer does not validate an incorrect derivation. When a transition is unclear or cannot be verified, ask for clarification or state the uncertainty instead of asserting that it is wrong. A complete solution is included alongside the work assessment.
 
 Save submitted work and feedback in the user’s problem history. Only sufficiently supported observations should inform future personalization; a transcription error must not become a recorded learner misconception.
 
@@ -179,10 +179,10 @@ flowchart LR
 ### Component responsibilities
 
 - **Graph renderer:** render validated graph specifications, evaluate supported expressions locally, synchronize controls and labels, and capture exploration snapshots.
-- **Web interface:** interactive graph panels, photo upload and transcription confirmation, problem entry, conversation, math rendering, tutoring actions, loading states, and feedback controls.
+- **Web interface:** interactive graph panels, photo upload and interpretation, problem entry, conversation, math rendering, tutoring actions, loading states, and feedback controls.
 - **Backend API:** validate requests, enforce limits, keep credentials server-side, and persist session state.
 - **Tutoring orchestrator:** choose the tutoring action, build model context, validate structured output, invoke verification, and decide whether a response is ready to display.
-- **Language model:** interpret natural language and generate pedagogical explanations and proposed mathematical steps. A vision-capable model transcribes uploaded problems and work before the learner confirms them.
+- **Language model:** interpret natural language and generate pedagogical explanations and proposed mathematical steps. A vision-capable model interprets uploaded problems and work before automatic review.
 - **Math verifier:** parse a restricted expression format, check equation transformations where supported, and verify candidate answers against the original problem.
 - **User and problem store:** persist account ownership, problems, conversations, attempts, preferences, and verification outcomes.
 - **Relevant history retrieval:** select a small number of the current user’s relevant past examples and concise learning observations when personalization is enabled.
@@ -192,7 +192,7 @@ Choose the specific framework, model provider, and storage engine during impleme
 
 ## 7. Request and tutoring flow
 
-1. Validate input length and create or load the session. For photos, validate the upload, obtain a transcription, and require learner confirmation before proceeding.
+1. Validate input length and create or load the session. For photos, validate the upload and interpret the submission. Ask for clarification when information is unreadable or ambiguous; otherwise proceed directly.
 2. Interpret the problem into a structured representation containing its topic, expressions, variables, domain, and any ambiguity.
 3. If clarification is required, return a question and pause mathematical solving.
 4. Determine whether the problem is within explanation coverage and whether a matching verifier is available. Compute or check a solution when supported; otherwise retain an explicit unverified status. Keep the solution internal when the learner selects guided mode.
@@ -213,7 +213,17 @@ Persist the validated baseline graph with its problem. Save exploration state on
 
 ### Work-checking response contract
 
-Return an ordered list of submitted steps with stable step IDs, assessment (`correct`, `incorrect`, or `unable_to_assess`), explanation, and backend-assigned verification status. Include the first established error’s step ID when present, any unresolved earlier transition, a suggested correction, and a separate final-answer and completeness assessment. Clearly distinguish model-only judgments from independently verified ones. Do not claim an error is the first error in the whole solution if earlier transitions could not be assessed.
+Interpretation and grading are separate model calls, orchestrated automatically by one submission to `POST /api/work-check`. The user stays on the problem/work form and receives feedback directly; there is no interpretation editing or confirmation screen.
+
+Interpretation returns `status` (`ready` or `needs_clarification`), the interpreted `problem`, ordered `steps`, `submitted_answer`, and a `clarification` question. The backend assigns stable step IDs. If the submission is unreadable, ambiguous, or missing essential information, stop before grading and display the clarification question. The user can supply more information in the original submission and retry.
+
+For ready interpretations, generate a complete explanation. When attempted steps are present, review also returns `overall_status`, `summary`, one ordered assessment and feedback entry per interpreted step ID, `final_answer_status`, `final_answer_feedback`, and `next_hint`. The result displays the interpreted problem and work read-only alongside feedback. Step assessments are `correct`, `incorrect`, `missing_justification`, `dependent_on_error`, or `unable_to_assess`. Overall status is `correct`, `needs_correction`, `incomplete`, or `needs_clarification`.
+
+Final-answer status is separately `correct`, `incorrect`, `incomplete`, `missing`, `equivalent_but_unfinished`, `conflicting_answers`, `unable_to_assess`, or `not_applicable`. A correct final answer does not validate an incorrect derivation. There is no first-error pointer. Backend validation rejects missing, reordered, duplicate, or invented assessment IDs.
+
+The current implementation uses model assessment without an independent symbolic checker. A single combined submission returns the complete explanation and optional review together. No separate reveal request is required. Previously submitted results stay visible until a new submission succeeds or the learner resets the session.
+
+Future work: a dedicated interpretation-error correction system that records learner corrections, retains the original submission, and reruns affected feedback. Do not insert that future editing workflow as a prerequisite to the current work check.
 
 ### Selecting history for future explanations
 
@@ -294,7 +304,7 @@ Start verification with a deliberately restricted algebra grammar. Add topic-spe
 | Message | ID, session ID, role, requested action, content, timestamp |
 | Image input | ID, owner, temporary storage reference, expiry, editable transcription, confirmed transcription, confirmation time |
 | Graph | ID, session ID, schema version, validated baseline specification, optional saved exploration snapshot |
-| Work submission | ID, session ID, confirmed original problem, ordered learner steps, input source, step assessments, first established error, final-answer assessment |
+| Work submission | ID, session ID, confirmed original problem, ordered learner steps, input source, step assessments, final-answer assessment |
 | Verification | Message ID, checked claims, status, verifier version, diagnostic code |
 | Feedback | Message ID, category such as incorrect or confusing, optional comment |
 | Practice set | ID, source session ID, requested difficulty, creation time |
@@ -313,7 +323,8 @@ Store concise solution steps and check results, not private model reasoning. Lea
 - `POST /api/image-inputs`: upload an image and return editable problem/work transcription; do not solve yet.
 - `POST /api/image-inputs/{id}/confirm`: save the learner-corrected transcription for use in a session or work submission.
 - `POST /api/sessions/{id}/graph-explanations`: validate a graph ID and exploration snapshot, then explain that exact view. Graph specifications otherwise accompany normal tutoring responses when useful.
-- `POST /api/sessions/{id}/work-checks`: check ordered typed work or a confirmed image transcription and return step-level feedback.
+- `POST /api/work-check`: separate the question and optional attempted solution from a combined submission, then always generate a full explanation and additionally review any work. Return interpretation, explanation, and optional feedback together.
+- The full walkthrough is included automatically; no separate solution reveal request is needed.
 - `POST /api/sessions`: submit a problem and receive a session ID plus the initial tutoring response or clarification request.
 - `POST /api/sessions/{id}/messages`: submit a message or action such as `hint`, `check_step`, `explain_step`, or `show_solution`.
 - `GET /api/sessions/{id}`: restore an active session for its owner.
@@ -352,8 +363,8 @@ Evaluate correctness, teaching quality, practice quality, and operational behavi
 | --- | --- | --- |
 | Final-answer correctness | Compare against independently checked reference answers on at least 120 in-scope problems, with at least 20 per initial topic area. | At least 95% correct. |
 | Verification integrity | Audit every response marked verified in the evaluation set. | No observed incorrect claims marked verified. |
-| Work checking | Review at least 40 complete attempts containing correct work, alternative methods, missing steps, domain errors, and incorrect derivations with correct answers. | At least 90% correct first-error or no-error judgments; report uncertainty separately. |
-| Photo transcription | Review at least 60 printed and handwritten examples, including fractions, exponents, ambiguous symbols, multiple problems, and poor lighting. | At least 90% exact mathematical transcription on the declared legibility subset; all solving/checking paths require confirmation. |
+| Work checking | Review at least 40 complete attempts containing correct work, alternative methods, missing steps, domain errors, and incorrect derivations with correct answers. | At least 90% correct step assessments; track false accusations, final-answer classification, and uncertainty separately. |
+| Photo transcription | Review at least 60 printed and handwritten examples, including fractions, exponents, ambiguous symbols, multiple problems, and poor lighting. | At least 90% exact mathematical transcription on the declared legibility subset; unclear cases request clarification instead of speculative grading. |
 | Teaching quality | Human rubric for clarity, useful hints, appropriate detail, and explanation of errors. | At least 80% rated 4/5 or better. |
 | Hint behavior | Review hint-only conversations for premature answer disclosure. | At least 90% preserve the requested hint level when guided mode is selected. |
 | Ambiguity handling | Test a curated set of ambiguous inputs. | All listed ambiguous cases request clarification. |
@@ -372,7 +383,7 @@ Meaningful automated checks should cover parsing, mathematical equivalence, doma
 
 1. **Vertical slice:** enter a typed problem, receive a complete walkthrough, ask a follow-up, and render equations correctly. Add algebra verification as the first independent check.
 2. **Broad explanation coverage:** add topic-specific examples and evaluation cases across arithmetic, algebra, geometry, trigonometry, calculus, and statistics; handle missing information and unverified responses.
-3. **Photo input, work checking, and practice:** add upload preview, editable transcription and confirmation, full-solution checking with step-level feedback, optional guided mode, similar-problem generation, difficulty selection, practice attempts, and solution reveals. Add domain checks, verification labels, bounded retries, and unsupported-topic handling. Extend automatic checks where practical.
+3. **Photo input, work checking, and practice:** add upload preview and automatic interpretation, full-solution checking with step-level feedback, optional guided mode, similar-problem generation, difficulty selection, practice attempts, and solution reveals. Add domain checks, verification labels, bounded retries, and unsupported-topic handling. Extend automatic checks where practical.
 4. **Accounts and history:** add authentication, persistent problem review, search, preferences, and deletion. Add bounded history retrieval and test ownership and personalization behavior.
 5. **Interactive graphs:** add validated graph specifications, local plotting and controls, linked explanations, resettable exploration state, and snapshot-based follow-up questions. Start with linear and quadratic functions, then add supported trigonometric and tangent demonstrations.
 6. **Evaluation and pilot:** run the fixed evaluation set, review teaching quality, measure latency and model usage, and fix failures before inviting pilot learners.
@@ -383,7 +394,7 @@ For each milestone, retain representative failures as regression cases. Estimate
 
 | Risk or tradeoff | Design response |
 | --- | --- |
-| Photo transcription changes a symbol or loses a step. | Require editable confirmation before solving or checking, preserve step order, and ask about uncertain content. |
+| Photo transcription changes a symbol or loses a step. | Preserve step order, show the interpretation with feedback, and ask about uncertain content. A dedicated interpretation correction system is planned. |
 | Graphs mislead through sampling or stale labels. | Check representative coordinates, handle discontinuities, derive labels from the same state, and tie explanations to fixed snapshots. |
 | Fluent explanations contain mathematical errors. | Verify supported claims and expose verification gaps. |
 | Tutor gives away answers too early. | Make the requested tutoring action explicit and evaluate hint behavior. |
@@ -402,4 +413,8 @@ For each milestone, retain representative failures as regression cases. Estimate
 - What are the project deadline, team size, deployment constraints, and model budget?
 - Will the initial audience be classmates in a private demo or external learners?
 
-The proposed starting point is a math tutor accepting typed problems and confirmed photo transcriptions with broad topic coverage, complete explanations by default, follow-up questions, and optional guided practice. Independent checks begin with algebra and expand by topic; the interface makes verification limits visible. User accounts, saved review history, and bounded personalization are part of the MVP. Photo input, full work checking, and interactive graphs for supported explanations are also part of the MVP; automatic diagram interpretation remains deferred.
+The proposed starting point is a math tutor accepting typed problems and photos with broad topic coverage, complete explanations by default, follow-up questions, and optional guided practice. Independent checks begin with algebra and expand by topic; the interface makes verification limits visible. User accounts, saved review history, and bounded personalization are part of the MVP. Photo input, full work checking, and interactive graphs for supported explanations are also part of the MVP; automatic diagram interpretation remains deferred.
+
+### Unified local submission flow
+
+The local app uses one problem box accepting the question and optional attempted solution, plus an optional photo. Every readable problem gets a full explanation; attempts additionally receive step-level feedback and a separate final-answer assessment. The model distinguishes question givens and formulas from learner work before assessment. No intermediate interpretation editor is shown. A dedicated system for correcting interpretation errors remains future work.
