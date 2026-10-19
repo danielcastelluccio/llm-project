@@ -23,6 +23,9 @@ export default function Home() {
     const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null);
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
     async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null) {
+        if (!history.length) {
+            setResults([]); setTurns([]); setActiveProblem(''); setActivePhoto(null); setQuestion('');
+        }
         setBusy(true); setError(''); try {
             let options: RequestInit;
             if (image) {

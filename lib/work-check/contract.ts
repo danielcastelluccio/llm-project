@@ -1,4 +1,4 @@
-import {contentSchema,validateContent,plainText,type Content} from '../tutor/contract';
+import {contentSchema,validateContent,plainText, schema as tutorSchema,validateResponse,type Content} from '../tutor/contract';
 export const stepAssessments=['correct','incorrect','missing_justification','dependent_on_error','unable_to_assess'] as const;
 export const finalAnswerStatuses=['correct','incorrect','incomplete','missing','equivalent_but_unfinished','conflicting_answers','unable_to_assess','not_applicable'] as const;
 export const overallStatuses=['correct','needs_correction','incomplete','needs_clarification'] as const;
@@ -39,3 +39,23 @@ export function validateReview(value:unknown,work:InterpretedWork):Review{
  return v as unknown as Review;
 }
 export const statusLabels:Record<string,string>={correct:'Correct',incorrect:'Incorrect',needs_correction:'Needs correction',incomplete:'Incomplete',missing:'Not provided',equivalent_but_unfinished:'Equivalent, but unfinished',conflicting_answers:'Conflicting answers',unable_to_assess:'Unable to assess',not_applicable:'Not applicable',missing_justification:'Needs justification',dependent_on_error:'Depends on an earlier error',needs_clarification:'Needs clarification'};
+
+export const evaluationSchema=object({interpretation:interpretationSchema,response:tutorSchema,review:{anyOf:[reviewSchema,{type:'null'}]}});
+export function validateEvaluation(value:unknown){
+ const v=record(value);
+ const interpretation=validateInterpretation(v.interpretation);
+ const response=validateResponse(v.response);
+ if(interpretation.status==='needs_clarification'){
+  if(v.review!==null||response.kind!=='clarification'||response.steps.length||response.answer.length)throw Error('Unclear submissions must request clarification without grading or solving.');
+  return {interpretation,response,review:null};
+ }
+ if(response.kind!=='solution'||!plainText(response.answer).trim())throw Error('The evaluation must include a complete solution and final answer.');
+ if(!interpretation.steps.length){
+  if(v.review!==null)throw Error('No attempted work was provided to review.');
+  if(plainText(interpretation.submitted_answer).trim())throw Error('The submitted answer must also be preserved as an attempted step.');
+  return {interpretation,response,review:null};
+ }
+ const review=validateReview(v.review,validateInterpretedWork(interpretation));
+ if(review.overall_status==='correct'&&(review.steps.some(step=>step.assessment!=='correct')||!['correct','not_applicable'].includes(review.final_answer_status)))throw Error('The overall assessment conflicts with the step or final-answer assessments.');
+ return {interpretation,response,review};
+}
