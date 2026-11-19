@@ -60,3 +60,11 @@ test('photo plus text selection and follow-up corrections retain both original i
   return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({...result,kind:'clarification',steps:[],answer:[]})}]}]});
  },async()=>{const res=await POST(photoRequest('Explain question 3.',history));assert.equal(res.status,200);assert.equal((await res.json()).response.kind,'clarification');});
 });
+test('step titles are optional in validation but strict output requires them',async()=>{
+ const {validateResponse,schema}=await import('../lib/tutor/contract.ts');
+ assert.deepEqual(schema.properties.steps.items.required,['title','content']);
+ assert.equal(validateResponse({...result,steps:[{title:'Overview',content:[{type:'text',value:'x'}]}]}).steps[0].title,'Overview');
+ assert.equal(validateResponse({...result,steps:[{content:[{type:'text',value:'x'}]}]}).steps.length,1);
+ assert.throws(()=>validateResponse({...result,steps:[{title:5,content:[]}]}));
+ assert.throws(()=>validateResponse({...result,steps:[{title:'t',content:[],extra:1}]}));
+});

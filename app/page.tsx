@@ -3,11 +3,13 @@ import { useEffect, useState, useRef } from 'react';
 import { readApiResponse } from '../lib/http';
 import { imageUploadError } from '../lib/uploads/limits';
 import WorkReview from '../components/WorkReview';
+import PracticeScreen from '../components/PracticeScreen';
+import {INITIAL_MASTERY,skillKey,updateMastery,type Mastery} from '../lib/practice/mastery';
 import {plainText} from '../lib/tutor/contract';
 import type {Interpretation,Review} from '../lib/work-check/contract';
 import { RichContent } from '../components/MathText';
-import { ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X } from 'lucide-react';
-import type { TutorResponse, Turn } from '../lib/tutor/contract';
+import { ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
+import type { Content, TutorResponse, Turn } from '../lib/tutor/contract';
 type Result = { response: TutorResponse; interpretation?: Interpretation; review?: Review|null };
 export default function Home() {
     const [photo, setPhoto] = useState<File|null>(null);
@@ -20,11 +22,11 @@ export default function Home() {
     }, [photo]);
     const fileInputRef = useRef<HTMLInputElement>
         (null);
-    const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null);
+    const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
     async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null) {
         if (!history.length) {
-            setResults([]); setTurns([]); setActiveProblem(''); setActivePhoto(null); setQuestion('');
+            setResults([]); setTurns([]); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
         }
         setBusy(true); setError(''); try {
             let options: RequestInit;
@@ -41,7 +43,8 @@ export default function Home() {
             setActiveProblem(!history.length && data.interpretation ? plainText(data.interpretation.problem) || nextProblem : nextProblem); setActivePhoto(image); setResults(prev => history.length ? [...prev, data] : [data]); setTurns([...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }]); setQuestion('');
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not get an explanation.'); } finally { setBusy(false); }
     }
-    function reset() { setActiveProblem(''); setResults([]); setTurns([]); setQuestion(''); setError(''); setProblem(''); setPhoto(null); setActivePhoto(null); }
+    function recordResult(skill: string, level: number, score: number) { const key = skillKey(skill); setMastery(prev => ({ ...prev, [key]: updateMastery(prev[key] ?? INITIAL_MASTERY, level, score) })); }
+    function reset() { setPracticeProblem(null); setSession(n => n + 1); setActiveProblem(''); setResults([]); setTurns([]); setQuestion(''); setError(''); setProblem(''); setPhoto(null); setActivePhoto(null); }
 
     function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
@@ -51,7 +54,6 @@ export default function Home() {
         if (validationError) { setError(validationError); return; }
         setPhoto(file); setError('');
     }
-    const examples = ['2x + 3 = 11', 'x^2 - 5x + 6 = 0', '3(x - 2) = 12'];
     return (
         <div className="app-shell">
             <header className="topbar">
@@ -92,6 +94,9 @@ export default function Home() {
                 </aside>
 
                 <main>
+                    {practiceProblem !== null ? (
+                        <PracticeScreen key={session + ':' + plainText(practiceProblem)} problem={practiceProblem} mastery={mastery} onResult={recordResult} onExit={() => setPracticeProblem(null)} />
+                    ) : (<>
                     <div className="page-heading">
                         <div>
                             <p className="eyebrow">PROBLEM STUDIO</p>
@@ -163,26 +168,6 @@ export default function Home() {
                                 </button>
                             </form>
 
-                            <div className="examples">
-                                <p className="eyebrow">OR TRY AN EXAMPLE</p>
-                                {examples.map((example, i) => (
-                                    <button
-                                        key={example}
-                                        disabled={busy || configured !== true}
-                                        onClick={() => {
-                                            setProblem(example); setPhoto(null);
-                                            send(example, 'Explain this problem with a full solution.', []);
-                                        }}
-                                    >
-                                        <span>
-                                            <small>{i === 1 ? 'QUADRATIC' : 'LINEAR EQUATION'}</small>
-                                            <span className="example-equation">{example}</span>
-                                        </span>
-                                        <ArrowUpRight size={17} />
-                                    </button>
-                                ))}
-                            </div>
-
                             {configured === false && (
                                 <p className="setup-note" role="status">
                                     Configure OPENAI_API_KEY on the local server to enable explanations.
@@ -247,6 +232,7 @@ export default function Home() {
                                                 <li key={i}>
                                                     <span className="step-number">{i + 1}</span>
                                                     <div>
+                                                        {step.title && <strong className="step-title">{step.title}</strong>}
                                                         <RichContent content={step.content} />
                                                     </div>
                                                 </li>
@@ -307,12 +293,22 @@ export default function Home() {
                                     </form>
                                 </div>
                             )}
+
+                            {results.length > 0 && !busy && results[results.length - 1].response.kind !== 'clarification' && (
+                                <div className="practice-entry">
+                                    <p className="eyebrow">PRACTICE</p>
+                                    <button className="primary-button" onClick={() => setPracticeProblem(results[results.length - 1].response.formatted_problem)}>
+                                        <Dumbbell size={16} /> Practice this concept <ArrowUpRight size={16} />
+                                    </button>
+                                </div>
+                            )}
                         </section>
                     </div>
 
                     <footer>
                         Your questions are welcome here. <span>Photos, text & conversational explanations</span>
                     </footer>
+                    </>)}
                 </main>
             </div>
         </div>

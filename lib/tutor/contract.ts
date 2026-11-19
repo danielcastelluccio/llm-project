@@ -2,11 +2,11 @@ export class ResponseFormattingError extends Error {}
 
 export type ContentPart = {type:'text'|'inline_math'|'display_math'|'line_break'|'paragraph_break';value:string};
 export type Content = ContentPart[];
-export type TutorResponse = {kind:'solution'|'clarification'|'explanation';title:string;formatted_problem:Content;intro:Content;steps:{content:Content}[];answer:Content;closing:Content};
+export type TutorResponse = {kind:'solution'|'clarification'|'explanation';title:string;formatted_problem:Content;intro:Content;steps:{title?:string;content:Content}[];answer:Content;closing:Content};
 export type TutorImage={dataUrl:string};
 export type Turn={role:'user'|'assistant';content:string};
 export const contentSchema={type:'array',items:{type:'object',additionalProperties:false,required:['type','value'],properties:{type:{type:'string',enum:['text','inline_math','display_math','line_break','paragraph_break']},value:{type:'string'}}}};
-export const schema={type:'object',additionalProperties:false,required:['kind','title','formatted_problem','intro','steps','answer','closing'],properties:{kind:{type:'string',enum:['solution','clarification','explanation']},title:{type:'string'},formatted_problem:contentSchema,intro:contentSchema,steps:{type:'array',items:{type:'object',additionalProperties:false,required:['content'],properties:{content:contentSchema}}},answer:contentSchema,closing:contentSchema}};
+export const schema={type:'object',additionalProperties:false,required:['kind','title','formatted_problem','intro','steps','answer','closing'],properties:{kind:{type:'string',enum:['solution','clarification','explanation']},title:{type:'string'},formatted_problem:contentSchema,intro:contentSchema,steps:{type:'array',items:{type:'object',additionalProperties:false,required:['title','content'],properties:{title:{type:'string'},content:contentSchema}}},answer:contentSchema,closing:contentSchema}};
 export function plainText(content:Content):string {return content.map(part=>part.type==='line_break'?'\n':part.type==='paragraph_break'?'\n\n':part.value).join('');}
 export function validateContent(value:unknown):asserts value is Content {
     if(!Array.isArray(value)||value.length>100)throw Error('Invalid content segments');
@@ -28,7 +28,7 @@ export function validateResponse(value:unknown):TutorResponse {
   for(const field of ['formatted_problem','intro','answer','closing'])validateContent(v[field]);
   if(!(v.formatted_problem as Content).length||!plainText(v.formatted_problem as Content).trim())throw Error('Missing formatted problem');
   if(!Array.isArray(v.steps)||v.steps.length>20)throw Error('Invalid steps');
-  for(const step of v.steps){if(!step||Object.keys(step).some(key=>key!=='content'))throw Error('Invalid step');validateContent(step.content);}
+  for(const step of v.steps){if(!step||Object.keys(step).some(key=>!['title','content'].includes(key))||(step.title!==undefined&&(typeof step.title!=='string'||step.title.length>200)))throw Error('Invalid step');validateContent(step.content);}
   return v as unknown as TutorResponse;
 }
 export function validateRequest(body:unknown,hasImage=false):{problem:string;message:string;history:Turn[]} {

@@ -5,11 +5,11 @@ export const overallStatuses=['correct','needs_correction','incomplete','needs_c
 export type WorkStep={id:string;content:Content};
 export type Interpretation={status:'ready'|'needs_clarification';problem:Content;steps:WorkStep[];submitted_answer:Content;clarification:Content};
 export type InterpretedWork=Pick<Interpretation,'problem'|'steps'|'submitted_answer'>;
-export type Review={overall_status:typeof overallStatuses[number];summary:Content;steps:{id:string;assessment:typeof stepAssessments[number];feedback:Content}[];final_answer_status:typeof finalAnswerStatuses[number];final_answer_feedback:Content;next_hint:Content};
+export type Review={overall_status:typeof overallStatuses[number];summary:Content;steps:{id:string;assessment:typeof stepAssessments[number];feedback:Content}[];final_answer_status:typeof finalAnswerStatuses[number];final_answer_feedback:Content;next_hint:Content;weak_spots?:string[]};
 const object=(properties:Record<string,unknown>)=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties});
 const enumeration=(values:readonly string[])=>({type:'string',enum:values});
 export const interpretationSchema=object({status:enumeration(['ready','needs_clarification']),problem:contentSchema,steps:{type:'array',items:object({content:contentSchema})},submitted_answer:contentSchema,clarification:contentSchema});
-export const reviewSchema=object({overall_status:enumeration(overallStatuses),summary:contentSchema,steps:{type:'array',items:object({id:{type:'string'},assessment:enumeration(stepAssessments),feedback:contentSchema})},final_answer_status:enumeration(finalAnswerStatuses),final_answer_feedback:contentSchema,next_hint:contentSchema});
+export const reviewSchema=object({overall_status:enumeration(overallStatuses),summary:contentSchema,steps:{type:'array',items:object({id:{type:'string'},assessment:enumeration(stepAssessments),feedback:contentSchema})},final_answer_status:enumeration(finalAnswerStatuses),final_answer_feedback:contentSchema,next_hint:contentSchema,weak_spots:{type:'array',items:{type:'string'}}});
 function record(value:unknown):Record<string,unknown>{if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid work data.');return value as Record<string,unknown>;}
 function checkTotal(value:unknown){if(JSON.stringify(value).length>60000)throw Error('Work is too long. Please submit a shorter solution.');}
 export function validateInterpretation(value:unknown):Interpretation{
@@ -36,7 +36,8 @@ export function validateReview(value:unknown,work:InterpretedWork):Review{
  if(!Array.isArray(v.steps)||v.steps.length!==work.steps.length)throw Error('The review did not cover every submitted step.');
  v.steps.forEach((step,index)=>{const item=record(step);if(item.id!==work.steps[index].id||!stepAssessments.includes(item.assessment as typeof stepAssessments[number]))throw Error('The review did not match the submitted steps.');validateContent(item.feedback);});
  if('first_error_step_id' in v)throw Error('Unexpected first-error pointer.');
- return v as unknown as Review;
+ if(v.weak_spots!==undefined&&(!Array.isArray(v.weak_spots)||v.weak_spots.length>5||v.weak_spots.some(item=>typeof item!=='string'||item.length>200)))throw Error('Invalid weak spots.');
+ return {...v,weak_spots:(v.weak_spots as string[]|undefined)??[]} as unknown as Review;
 }
 export const statusLabels:Record<string,string>={correct:'Correct',incorrect:'Incorrect',needs_correction:'Needs correction',incomplete:'Incomplete',missing:'Not provided',equivalent_but_unfinished:'Equivalent, but unfinished',conflicting_answers:'Conflicting answers',unable_to_assess:'Unable to assess',not_applicable:'Not applicable',missing_justification:'Needs justification',dependent_on_error:'Depends on an earlier error',needs_clarification:'Needs clarification'};
 

@@ -32,7 +32,7 @@ test('a combined submission is interpreted, solved and assessed in exactly one m
  },async()=>{
   const response=await check(req('',{problem:'Solve 2x+3=11. My work: 2x=8, x=6'}));
   assert.equal(response.status,200);assert.equal(calls,1);
-  const data=await response.json();assert.deepEqual(data.interpretation,work);assert.deepEqual(data.response,explanation);assert.deepEqual(data.review,assessment);
+  const data=await response.json();assert.deepEqual(data.interpretation,work);assert.deepEqual(data.response,explanation);assert.deepEqual(data.review,{...assessment,weak_spots:[]});
  });
 });
 test('problem-only submissions get a full solution with no work assessment in one call',async()=>{
@@ -53,7 +53,7 @@ test('both photos and accompanying text go into the same evaluation call',async(
   calls++;const content=JSON.parse(options.body).input[0].content;assert.equal(content.filter(item=>item.type==='input_image').length,2);assert.match(content[0].text,/question 3/);return output(combined);
  },async()=>{
   const form=new FormData();form.set('problem','question 3');form.set('work','');form.set('problem_image',new File(['problem'],'p.png',{type:'image/png'}));form.set('work_image',new File(['attempt'],'w.png',{type:'image/png'}));
-  const response=await check(new Request('http://localhost/api/work-check',{method:'POST',body:form}));assert.equal(response.status,200);assert.equal(calls,1);assert.deepEqual((await response.json()).review,assessment);
+  const response=await check(new Request('http://localhost/api/work-check',{method:'POST',body:form}));assert.equal(response.status,200);assert.equal(calls,1);assert.deepEqual((await response.json()).review,{...assessment,weak_spots:[]});
  });
 });
 test('misaligned feedback is rejected without another model call',async()=>{
@@ -80,4 +80,11 @@ test('invalid submissions, oversized photos and foreign origins never call the m
   assert.equal((await check(new Request('http://localhost/api/work-check',{method:'POST',headers:{Origin:'https://elsewhere.example'},body:JSON.stringify({problem:'x=4',work:'x=4'})}))).status,403);
   const form=new FormData();form.set('work_image',new File([new Uint8Array(5*1024*1024+1)],'large.png',{type:'image/png'}));assert.equal((await check(new Request('http://localhost/api/work-check',{method:'POST',body:form}))).status,413);
  });
+});
+
+test('review weak spots are optional, default to empty, and are bounded',()=>{
+ assert.deepEqual(validateReview(assessment,work).weak_spots,[]);
+ assert.deepEqual(validateReview({...assessment,weak_spots:['sign errors']},work).weak_spots,['sign errors']);
+ assert.throws(()=>validateReview({...assessment,weak_spots:[3]},work));
+ assert.throws(()=>validateReview({...assessment,weak_spots:Array(6).fill('x')},work));
 });
