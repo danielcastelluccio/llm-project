@@ -60,3 +60,25 @@ export function validateEvaluation(value:unknown){
  if(review.overall_status==='correct'&&(review.steps.some(step=>step.assessment!=='correct')||!['correct','not_applicable'].includes(review.final_answer_status)))throw Error('The overall assessment conflicts with the step or final-answer assessments.');
  return {interpretation,response,review};
 }
+
+export const verdicts=['original_stands','revised'] as const;
+export type Ruling={verdict:typeof verdicts[number];explanation:Content};
+export const disputeSchema=object({interpretation:interpretationSchema,response:tutorSchema,review:{anyOf:[reviewSchema,{type:'null'}]},ruling:object({verdict:enumeration(verdicts),explanation:contentSchema})});
+// The disputed assessment, flattened to plain text so the model can reconsider it.
+export function assessmentText(review:Review):string{
+ const lines=[`Overall: ${review.overall_status}. ${plainText(review.summary)}`];
+ review.steps.forEach((step,index)=>lines.push(`Line ${index+1} (${step.assessment}): ${plainText(step.feedback)}`));
+ lines.push(`Final answer (${review.final_answer_status}): ${plainText(review.final_answer_feedback)}`);
+ return lines.join('\n');
+}
+export function validateDispute(value:unknown){
+ const evaluation=validateEvaluation(value);
+ const ruling=record(record(value).ruling);
+ if(!verdicts.includes(ruling.verdict as typeof verdicts[number]))throw Error('Invalid ruling.');
+ validateContent(ruling.explanation);
+ if(!plainText(ruling.explanation as Content).trim())throw Error('The reassessment must explain its ruling.');
+ if(!evaluation.review)throw Error('The reassessment could not review the work. Please try again.');
+ // Only an assessment that was not correct can be disputed, so a correct review is necessarily a revision.
+ if(evaluation.review.overall_status==='correct'&&ruling.verdict==='original_stands')throw Error('The ruling contradicts the reassessment. Please try again.');
+ return {...evaluation,review:evaluation.review,ruling:{verdict:ruling.verdict as Ruling['verdict'],explanation:ruling.explanation as Content}};
+}

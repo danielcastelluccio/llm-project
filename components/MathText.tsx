@@ -1,5 +1,5 @@
 import katex from 'katex';
-import type {Content} from '../lib/tutor/contract';
+import {spaceInlineMath,type Content} from '../lib/tutor/contract';
 
 function Equation({text,display=false}:{text:string;display?:boolean}) {
   const normalized=text.replace(/²/g,'^2').replace(/−/g,'-').replace(/⇒/g,'\\Rightarrow ');
@@ -11,7 +11,7 @@ function Equation({text,display=false}:{text:string;display?:boolean}) {
 
 // The response explicitly tags every segment. No detection or delimiter parsing.
 export function RichContent({content}:{content:Content}) {
-  return <span className="text-content">{content.map((part,index)=>{
+  return <span className="text-content">{spaceInlineMath(content).map((part,index)=>{
     switch(part.type){
       case 'text': return <span key={index}>{part.value}</span>;
       case 'line_break': return <br key={index}/>;

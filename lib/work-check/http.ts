@@ -25,3 +25,25 @@ export async function readInterpretationRequest(request:Request){
  if(!problem.trim()&&!problemImage&&!workImage)throw new WorkRequestError('Add the original problem or a photo containing it.');
  return {problem:problem.trim(),work:work.trim(),problemImage,workImage};
 }
+
+export async function readDisputeRequest(request:Request){
+ assertOrigin(request);
+ const multipart=request.headers.get('content-type')?.startsWith('multipart/form-data');
+ const bytes=await readLimited(request,multipart?11*1024*1024:40000);
+ let body:Record<string,unknown>={},workImage:TutorImage|undefined;
+ try{
+  if(multipart){
+   const form=await new Request(request.url,{method:'POST',headers:request.headers,body:bytes}).formData();
+   for(const name of ['problem','work','previous','reason'])body[name]=form.get(name)??'';
+   const files=form.getAll('work_image');if(files.length>1)throw new WorkRequestError('Attach at most one photo.');
+   const file=files[0];
+   if(file!==undefined){
+    if(typeof file==='string')throw new WorkRequestError('Invalid photo attachment.');
+    const error=imageUploadError(file);if(error)throw new WorkRequestError(error,file.size>MAX_IMAGE_BYTES?413:400);
+    workImage={dataUrl:`data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`};
+   }
+  }else{body=JSON.parse(new TextDecoder().decode(bytes));if(!body||typeof body!=='object')throw Error();}
+ }catch(error){if(error instanceof WorkRequestError)throw error;throw new WorkRequestError('Invalid request data.');}
+ const field=(name:string,max:number,required=true)=>{const value=body[name];if(typeof value!=='string'||value.length>max||(required&&!value.trim()))throw new WorkRequestError(`Provide ${name} (at most ${max.toLocaleString('en-US')} characters).`);return value.trim();};
+ return {problem:field('problem',9000),work:field('work',6000,!workImage),previous:field('previous',12000),reason:field('reason',2000),workImage};
+}

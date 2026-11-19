@@ -1,27 +1,51 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,ArrowUp,Eye,Lightbulb,LoaderCircle,Send,SkipForward} from 'lucide-react';
+import {ArrowLeft,ArrowRight,ArrowUp,Camera,Scale,X,Eye,Lightbulb,LoaderCircle,Send,SkipForward} from 'lucide-react';
 import {RichContent} from './MathText';
 import WorkReview from './WorkReview';
 import {readApiResponse} from '../lib/http';
+import {imageUploadError} from '../lib/uploads/limits';
 import {plainText,type Content,type TutorResponse,type Turn} from '../lib/tutor/contract';
-import type {Interpretation,Review} from '../lib/work-check/contract';
+import {assessmentText,type Interpretation,type Review,type Ruling} from '../lib/work-check/contract';
 import type {PracticeBatch} from '../lib/practice/contract';
-import {INITIAL_MASTERY,LEVELS,MAX_HINTS,batchLevels,levelForMastery,masteryLabel,pickNext,problemScore,skillKey,type Mastery} from '../lib/practice/mastery';
+import {INITIAL_MASTERY,LEVELS,MAX_HINTS,batchLevels,levelForMastery,masteryLabel,pickNext,problemScore,skillKey,updateMastery,type Mastery} from '../lib/practice/mastery';
 import {recordWeak,resolveWeak,topWeak,type Weak} from '../lib/practice/weak';
 type Evaluation={response:TutorResponse;interpretation:Interpretation;review:Review|null};
 // basis is the weak-spot signature the problem was generated for; targeted are the weak spots it was built to practice.
 type Item={id:number;level:number;variation:string;basis:string;targeted:string[];question:Content};
 type Qa={question:string;response:TutorResponse};
-type Run={item:Item;attempt:string;ask:string;qa:Qa[];hints:TutorResponse[];wrong:number;feedback:Evaluation|null;solution:Evaluation|null;status:'active'|'solved'|'revealed';score:number|null;busy:boolean;error:string};
-type Done={level:number;variation:string;question:Content;status:'solved'|'revealed'|'skipped';score:number|null};
+const MAX_DISPUTES=2;
+type Run={item:Item;attempt:string;checked:string;photo:File|null;checkedPhoto:File|null;lastWeak:string[];disputes:number;disputing:boolean;reason:string;ruling:Ruling|null;ask:string;qa:Qa[];hints:TutorResponse[];wrong:number;feedback:Evaluation|null;solution:Evaluation|null;status:'active'|'solved'|'revealed';score:number|null;busy:boolean;error:string};
+type Done={level:number;variation:string;question:Content;status:'solved'|'revealed'|'skipped'|'missed';score:number|null};
 type State={skill:string;startScore:number|null;pool:Item[];current:Run|null;done:Done[];weak:Weak[]};
 const WEAK_TARGETS=3;
 const signature=(weak:Weak[])=>topWeak(weak,WEAK_TARGETS).join('|');
 // A pooled problem is only usable if it still matches the learner's level and weak spots.
 const isFresh=(item:Item,weak:Weak[],target:number)=>item.level===target&&item.basis===signature(weak);
 const post=<T,>(url:string,body:unknown,fallback:string)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(res=>readApiResponse<T>(res,fallback));
-const newRun=(item:Item):Run=>({item,attempt:'',ask:'',qa:[],hints:[],wrong:0,feedback:null,solution:null,status:'active',score:null,busy:false,error:''});
+// A photo of the learner's work goes up as multipart form data next to the text fields.
+const postWithPhoto=<T,>(url:string,fields:Record<string,string>,photo:File|null,fallback:string)=>{
+    if(!photo)return post<T>(url,fields,fallback);
+    const form=new FormData();for(const [name,value] of Object.entries(fields))form.set(name,value);form.set('work_image',photo);
+    return fetch(url,{method:'POST',body:form}).then(res=>readApiResponse<T>(res,fallback));
+};
+function PhotoPreview({file,disabled,onRemove}:{file:File;disabled:boolean;onRemove:()=>void}) {
+    const [url,setUrl]=useState('');
+    useEffect(()=>{
+        let live=true;const reader=new FileReader();
+        reader.onload=()=>{if(live)setUrl(String(reader.result));};
+        reader.readAsDataURL(file);
+        return()=>{live=false;};
+    },[file]);
+    return (
+        <div className="photo-attachment">
+            {url&&<img src={url} alt="Photo of your work"/>}
+            <div><strong>{file.name}</strong><span>Will be sent with your answer</span></div>
+            <button type="button" aria-label="Remove attached photo" disabled={disabled} onClick={onRemove}><X size={16}/></button>
+        </div>
+    );
+}
+const newRun=(item:Item):Run=>({item,attempt:'',checked:'',photo:null,checkedPhoto:null,lastWeak:[],disputes:0,disputing:false,reason:'',ruling:null,ask:'',qa:[],hints:[],wrong:0,feedback:null,solution:null,status:'active',score:null,busy:false,error:''});
 function startNext(state:State,target:number):State{
  const usable=state.pool.filter(item=>isFresh(item,state.weak,target));
  const index=pickNext(usable,target);
@@ -71,11 +95,11 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
         void load();
     },[s.pool,s.weak,target,fetching,fetchError,summary,problem,mastery]);
 
-    function finish(status:'solved'|'revealed',score:number,extra:Partial<Run>) {
+    function finish(status:'solved'|'revealed',score:number,extra:Partial<Run>,wrong?:number) {
         const {skill,current}=latest.current;if(!current)return;
         onResult(skill,current.item.level,score);
         // Giving up records a struggle; a clean solve of a targeted problem counts against its weak spots.
-        const clean=status==='solved'&&current.wrong===0&&current.hints.length<=1;
+        const clean=status==='solved'&&(wrong??current.wrong)===0&&current.hints.length<=1;
         const struggle=status==='revealed'?[`Could not solve: ${plainText(current.item.question).slice(0,140)}`]:[];
         setS(prev=>{
             if(!prev.current)return prev;
@@ -89,13 +113,26 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
         try {await action(current);} catch(e) {patchRun({busy:false,error:e instanceof Error?e.message:'Something went wrong. Please try again.'});}
     }
     const check=()=>run(async current=>{
-        const data=await post<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:current.attempt},'Could not check your work.');
+        const data=await postWithPhoto<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:current.attempt},current.photo,'Could not check your work.');
         if(!data.review) {patchRun({busy:false,feedback:data});return;}
         if(data.review.overall_status==='correct') finish('solved',problemScore({hints:current.hints.length,wrong:current.wrong}),{feedback:data,solution:current.solution??data});
         else {
-            patchRun({busy:false,feedback:data,wrong:current.wrong+1,solution:current.solution??data});
+            patchRun({busy:false,feedback:data,checked:current.attempt,checkedPhoto:current.photo,lastWeak:data.review.weak_spots??[],ruling:null,disputing:false,reason:'',wrong:current.wrong+1,solution:current.solution??data});
             setS(prev=>({...prev,weak:recordWeak(prev.weak,data.review?.weak_spots??[])}));
         }
+    });
+    // A dispute asks the model to reconsider the latest assessment. Overturning it removes that wrong check and its weak spots.
+    const dispute=()=>run(async current=>{
+        const reason=current.reason.trim(),review=current.feedback?.review;
+        if(!reason||!review) {patchRun({busy:false});return;}
+        const data=await postWithPhoto<Evaluation&{ruling:Ruling}>('/api/work-check/dispute',{problem:plainText(current.item.question),work:current.checked,previous:assessmentText(review),reason},current.checkedPhoto,'Could not review your objection.');
+        if(data.review?.overall_status==='correct') {
+            setS(prev=>({...prev,weak:resolveWeak(prev.weak,current.lastWeak)}));
+            finish('solved',problemScore({hints:current.hints.length,wrong:Math.max(0,current.wrong-1)}),{feedback:data,solution:data,ruling:data.ruling,disputes:current.disputes+1,disputing:false,reason:'',lastWeak:[]},Math.max(0,current.wrong-1));
+            return;
+        }
+        setS(prev=>({...prev,weak:recordWeak(resolveWeak(prev.weak,current.lastWeak),data.review?.weak_spots??[])}));
+        patchRun({busy:false,feedback:data,solution:data,ruling:data.ruling,disputes:current.disputes+1,disputing:false,reason:'',lastWeak:data.review?.weak_spots??[]});
     });
     const hint=()=>run(async current=>{
         const history:Turn[]=current.hints.flatMap(h=>[{role:'user' as const,content:'Give me a hint.'},{role:'assistant' as const,content:JSON.stringify({response:h})}]);
@@ -106,9 +143,13 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
         const solution=current.solution??await post<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:''},'Could not load the solution.');
         finish('revealed',problemScore({hints:current.hints.length,wrong:current.wrong,revealed:true}),{solution});
     });
-    const skip=()=>{
-        const {current}=latest.current;if(!current||current.busy)return;
-        setS(prev=>startNext({...prev,done:[...prev.done,{level:current.item.level,variation:current.item.variation,question:current.item.question,status:'skipped',score:null}]},target));
+    // Skipping before any check changes nothing. Moving on after a wrong check counts as a miss and scores 0.
+    const leave=(status:'skipped'|'missed')=>{
+        const {skill,current}=latest.current;if(!current||current.busy)return;
+        const score=status==='missed'?0:null;
+        let after=target;
+        if(score!==null){onResult(skill,current.item.level,score);after=levelForMastery(updateMastery(m,current.item.level,score).score);}
+        setS(prev=>startNext({...prev,done:[...prev.done,{level:current.item.level,variation:current.item.variation,question:current.item.question,status,score}]},after));
     };
     // Follow-ups reuse the tutor endpoint with the displayed solution as the first assistant turn.
     const ask=(suggested?:string)=>run(async current=>{
@@ -122,6 +163,13 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
     const retry=()=>setFetchError('');
 
     const current=s.current,finished=current&&current.status!=='active';
+    const checkedOnce=Boolean(current?.feedback?.review),unchanged=current?current.attempt===current.checked&&current.photo===current.checkedPhoto:false;
+    const fileInput=useRef<HTMLInputElement>(null);
+    function attachPhoto(e:React.ChangeEvent<HTMLInputElement>) {
+        const file=e.target.files?.[0];e.target.value='';if(!file)return;
+        const message=imageUploadError(file);
+        if(message)patchRun({error:message});else patchRun({photo:file,error:''});
+    }
     const solved=s.done.filter(d=>d.status==='solved').length,scored=s.done.filter(d=>d.score!==null);
     const average=scored.length?Math.round(scored.reduce((sum,d)=>sum+(d.score??0),0)/scored.length*100):null;
     return (
@@ -144,7 +192,7 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                             <h2>Session summary</h2>
                             <p className="practice-progress">{solved} of {s.done.length} solved{average!==null&&` · average score ${average}%`}{s.startScore!==null&&` · mastery ${Math.round(s.startScore)} → ${Math.round(m.score)}`}</p>
                             <ol className="practice-history">{s.done.map((d,i)=>(
-                                <li key={i}><span className={'practice-status practice-'+d.status}>{d.status==='solved'?'Solved':d.status==='revealed'?'Revealed':'Skipped'}</span> <small>Level {d.level}{d.score!==null&&` · ${Math.round(d.score*100)}%`}</small><div className="problem-text"><RichContent content={d.question}/></div></li>
+                                <li key={i}><span className={'practice-status practice-'+d.status}>{d.status==='solved'?'Solved':d.status==='revealed'?'Revealed':d.status==='missed'?'Missed':'Skipped'}</span> <small>Level {d.level}{d.score!==null&&` · ${Math.round(d.score*100)}%`}</small><div className="problem-text"><RichContent content={d.question}/></div></li>
                             ))}</ol>
                             <button className="primary-button practice-resume" onClick={()=>setSummary(false)}>Keep practicing</button>
                         </div>
@@ -153,18 +201,37 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                             <div className="work-section-heading"><strong>Problem {s.done.length+(finished?0:1)} · Level {current.item.level}: {LEVELS[current.item.level-1].name}</strong><span className={'practice-status practice-'+current.status}>{current.status==='solved'?'Solved':current.status==='revealed'?'Solution revealed':'In progress'}</span></div>
                             <div className="problem-text"><RichContent content={current.item.question}/></div>
                             {current.hints.map((h,n)=><div className="work-hint" key={n}><h3>Hint {n+1}</h3><RichContent content={h.intro}/></div>)}
+                            {current.ruling&&<div className="work-hint practice-ruling"><h3>{current.ruling.verdict==='revised'?'Reassessed: the assessment changed':'Reassessed: the original assessment stands'}</h3><RichContent content={current.ruling.explanation}/></div>}
                             {current.feedback?.review&&<WorkReview interpretation={current.feedback.interpretation} review={current.feedback.review}/>}
+                            {!finished&&current.feedback?.review&&current.feedback.review.overall_status!=='correct'&&current.disputes<MAX_DISPUTES&&(current.checked.trim()!==''||current.checkedPhoto!==null)&&(
+                                current.disputing?(
+                                    <form className="practice-dispute" onSubmit={e=>{e.preventDefault();void dispute();}}>
+                                        <label htmlFor="practice-dispute">Why do you think this assessment is wrong?</label>
+                                        <textarea id="practice-dispute" maxLength={2000} value={current.reason} disabled={current.busy} placeholder="e.g. My answer is the same value written differently, or step 2 is valid because…" onChange={e=>patchRun({reason:e.target.value})}/>
+                                        <div className="practice-actions">
+                                            <button className="primary-button" disabled={current.busy||!current.reason.trim()}>{current.busy?<LoaderCircle className="spin" size={15}/>:<Send size={15}/>} Ask for a reassessment</button>
+                                            <button type="button" className="suggestion" disabled={current.busy} onClick={()=>patchRun({disputing:false})}>Cancel</button>
+                                        </div>
+                                    </form>
+                                ):<button type="button" className="suggestion practice-dispute-open" disabled={current.busy} onClick={()=>patchRun({disputing:true})}><Scale size={14}/> I disagree with this assessment</button>
+                            )}
                             {current.feedback&&!current.feedback.review&&<div className="work-hint"><h3>We couldn’t grade that</h3><RichContent content={current.feedback.response.intro}/></div>}
                             {!finished&&(
                                 <form onSubmit={e=>{e.preventDefault();void check();}}>
                                     <label htmlFor="practice-attempt" className="sr-only">Your answer or working</label>
-                                    <textarea id="practice-attempt" placeholder="Type your answer or working…" maxLength={6000} value={current.attempt} disabled={current.busy} onChange={e=>patchRun({attempt:e.target.value})}/>
+                                    <textarea id="practice-attempt" placeholder={current.photo?'Optional: add notes about your photo…':'Type your answer or working…'} maxLength={6000} value={current.attempt} disabled={current.busy} onChange={e=>patchRun({attempt:e.target.value})}/>
+                                    <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="sr-only" onChange={attachPhoto} disabled={current.busy}/>
+                                    {current.photo&&<PhotoPreview file={current.photo} disabled={current.busy} onRemove={()=>patchRun({photo:null})}/>}
                                     <div className="practice-actions">
-                                        <button className="primary-button" disabled={current.busy||!current.attempt.trim()}>{current.busy?<LoaderCircle className="spin" size={15}/>:<Send size={15}/>} Check my answer</button>
+                                        <button className="primary-button" disabled={current.busy||(!current.attempt.trim()&&!current.photo)||(checkedOnce&&unchanged)}>{current.busy?<LoaderCircle className="spin" size={15}/>:<Send size={15}/>} {checkedOnce?'Check again':'Check my answer'}</button>
+                                        <button type="button" className="suggestion" disabled={current.busy} onClick={()=>fileInput.current?.click()}><Camera size={14}/> {current.photo?'Replace photo':'Attach a photo'}</button>
                                         <button type="button" className="suggestion" disabled={current.busy||current.hints.length>=MAX_HINTS} onClick={()=>void hint()}><Lightbulb size={14}/> Give me a hint</button>
                                         <button type="button" className="suggestion" disabled={current.busy} onClick={()=>void reveal()}><Eye size={14}/> Show the solution</button>
-                                        <button type="button" className="suggestion" disabled={current.busy} onClick={skip}><SkipForward size={14}/> Skip</button>
+                                        {checkedOnce
+                                            ?<button type="button" className="suggestion" disabled={current.busy} onClick={()=>leave('missed')}><ArrowRight size={14}/> Next problem</button>
+                                            :<button type="button" className="suggestion" disabled={current.busy} onClick={()=>leave('skipped')}><SkipForward size={14}/> Skip</button>}
                                     </div>
+                                    {checkedOnce&&<p className="practice-hint-text">Edit your answer and check again, or move on. Moving on without solving counts as a miss.</p>}
                                 </form>
                             )}
                             {current.error&&<div className="error" role="alert">{current.error}</div>}

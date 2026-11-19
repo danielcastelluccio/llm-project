@@ -65,3 +65,13 @@ test('reversed symbol braces are rejected, including across segment boundaries',
  assert.doesNotThrow(()=>validateResponse({...valid,intro:[text('where '),math('a'),text(' is the height')]}));
  assert.doesNotThrow(()=>validateResponse({...valid,intro:[math(String.raw`\frac{a}{b}`),math(String.raw`\{a,b,c\}`),text('The set {a, b, c}.')]}));
 });
+test('inline math gets a space from adjacent prose unless punctuation makes one wrong',async()=>{
+ const {spaceInlineMath,plainText}=await import('../lib/tutor/contract.ts');
+ const t=value=>({type:'text',value}),m=value=>({type:'inline_math',value});
+ assert.equal(plainText([t('Solve'),m('x=7'),t('for the value')]),'Solve x=7 for the value');
+ assert.equal(plainText([t('Solve '),m('x=7'),t(' now')]),'Solve x=7 now');
+ assert.equal(plainText([t('Find ('),m('x'),t('), then '),m('y'),t('.')]),'Find (x), then y.');
+ assert.equal(plainText([t('the '),m('x'),t("'s value"),t(' and '),m('y'),t('-axis')]),"the x's value and y-axis");
+ assert.equal(plainText([t('Solve'),{type:'display_math',value:'x=7'},t('done')]),'Solvex=7done');
+ const original=[t('a'),m('x')];spaceInlineMath(original);assert.equal(original[0].value,'a');
+});

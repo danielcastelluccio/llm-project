@@ -7,7 +7,19 @@ export type TutorImage={dataUrl:string};
 export type Turn={role:'user'|'assistant';content:string};
 export const contentSchema={type:'array',items:{type:'object',additionalProperties:false,required:['type','value'],properties:{type:{type:'string',enum:['text','inline_math','display_math','line_break','paragraph_break']},value:{type:'string'}}}};
 export const schema={type:'object',additionalProperties:false,required:['kind','title','formatted_problem','intro','steps','answer','closing'],properties:{kind:{type:'string',enum:['solution','clarification','explanation']},title:{type:'string'},formatted_problem:contentSchema,intro:contentSchema,steps:{type:'array',items:{type:'object',additionalProperties:false,required:['title','content'],properties:{title:{type:'string'},content:contentSchema}}},answer:contentSchema,closing:contentSchema}};
-export function plainText(content:Content):string {return content.map(part=>part.type==='line_break'?'\n':part.type==='paragraph_break'?'\n\n':part.value).join('');}
+const joinParts=(content:Content)=>content.map(part=>part.type==='line_break'?'\n':part.type==='paragraph_break'?'\n\n':part.value).join('');
+// The model sometimes omits the space around inline math ("Solvex = 7"); add one unless punctuation makes it wrong.
+const NO_GAP_AFTER_TEXT=/[\s(\[{"'“‘\-\/]$/,NO_GAP_BEFORE_TEXT=/^[\s)\]}.,;:!?'"”’\-\/]/;
+export function spaceInlineMath(content:Content):Content {
+  return content.map((part,index)=>{
+    if(part.type!=='text'||!part.value)return part;
+    let value=part.value;
+    if(content[index+1]?.type==='inline_math'&&!NO_GAP_AFTER_TEXT.test(value))value+=' ';
+    if(content[index-1]?.type==='inline_math'&&!NO_GAP_BEFORE_TEXT.test(value))value=' '+value;
+    return value===part.value?part:{type:'text',value};
+  });
+}
+export function plainText(content:Content):string {return joinParts(spaceInlineMath(content));}
 export function validateContent(value:unknown):asserts value is Content {
     if(!Array.isArray(value)||value.length>100)throw Error('Invalid content segments');
     let length=0;
@@ -17,7 +29,7 @@ export function validateContent(value:unknown):asserts value is Content {
       length+=part.value.length;
     }
     if(length>8000)throw Error('Content is too long');
-    if(/}[A-Za-z]\{/.test(plainText(value as Content)))throw new ResponseFormattingError('Invalid formatting: reversed braces around a symbol. Use a bare symbol in its own inline_math segment and plain prose in text segments.');
+    if(/}[A-Za-z]\{/.test(joinParts(value as Content)))throw new ResponseFormattingError('Invalid formatting: reversed braces around a symbol. Use a bare symbol in its own inline_math segment and plain prose in text segments.');
   }
 
 export function validateResponse(value:unknown):TutorResponse {
