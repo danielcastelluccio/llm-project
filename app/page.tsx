@@ -244,6 +244,12 @@ export default function Home() {
                                                 <RichContent content={r.response.answer} />
                                             </div>
                                         )}
+                                        {r.response.intuition.length > 0 && (
+                                            <div className="intuition">
+                                                <p className="eyebrow">WHY THIS MAKES SENSE</p>
+                                                <RichContent content={r.response.intuition} />
+                                            </div>
+                                        )}
                                         <p className="closing">
                                             <RichContent content={r.response.closing} />
                                         </p>

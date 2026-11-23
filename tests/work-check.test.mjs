@@ -6,7 +6,7 @@ const t=value=>[{type:'text',value}];
 const m=value=>[{type:'display_math',value}];
 const raw={status:'ready',problem:m('2x+3=11'),steps:[{content:m('2x=8')},{content:m('x=6')}],submitted_answer:m('x=6'),clarification:[]};
 const work=validateInterpretation(raw);
-const explanation={kind:'solution',title:'Solution',formatted_problem:work.problem,intro:[],steps:[{content:m('2x=8')},{content:m('x=4')}],answer:m('x=4'),closing:[]};
+const explanation={kind:'solution',title:'Solution',formatted_problem:work.problem,intro:[],steps:[{content:m('2x=8')},{content:m('x=4')}],answer:m('x=4'),intuition:[],closing:[]};
 const assessment={overall_status:'needs_correction',summary:t('The division in line 2 is incorrect.'),steps:[{id:'step_1',assessment:'correct',feedback:t('Subtracting 3 preserves equality.')},{id:'step_2',assessment:'incorrect',feedback:t('Divide 8 by 2 again.')}],final_answer_status:'incorrect',final_answer_feedback:t('The stated value does not satisfy the equation.'),next_hint:t('What is 8 divided by 2?')};
 const req=(path,body)=>new Request('http://localhost/api/work-check/'+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost'},body:JSON.stringify(body)});
 const output=value=>Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify(value)}]}]});

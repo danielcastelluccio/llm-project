@@ -58,6 +58,7 @@ function TutorBody({response,showSolution}:{response:TutorResponse;showSolution:
             <RichContent content={response.intro}/>
             {response.steps.length>0&&<ol className="steps">{response.steps.map((step,n)=><li key={n}><span className="step-number">{n+1}</span><div>{step.title&&<strong className="step-title">{step.title}</strong>}<RichContent content={step.content}/></div></li>)}</ol>}
             {response.answer.length>0&&<div className="answer"><p className="eyebrow">{showSolution?'FINAL ANSWER':'ANSWER'}</p><RichContent content={response.answer}/></div>}
+            {response.intuition.length>0&&<div className="intuition"><p className="eyebrow">WHY THIS MAKES SENSE</p><RichContent content={response.intuition}/></div>}
             {response.closing.length>0&&<p className="closing"><RichContent content={response.closing}/></p>}
         </>
     );
