@@ -19,7 +19,7 @@ test('implicit multiplication, functions, constants and prefixes',()=>{
   near(run('3x'),6);near(run('2x^2'),8);near(run('a(x-1)',{a:5}),5);near(run('2sin(pi/2)'),2);near(run('y = x+1'),3);near(run('f(x)=x*x'),4);near(run('ln(e)'),1);near(run('sqrt(abs(-16))'),4);near(run('x²'),4);
 });
 test('hostile or malformed text is rejected, never executed',()=>{
-  for(const bad of ['','x+','(x','x)','sin x','2**','x;1','x=y=2','a.b','[x]','1+'+'('.repeat(60)+'x'+')'.repeat(60),'x+'.repeat(300)+'1','x'.repeat(250)])assert.throws(()=>compileExpression(bad),bad.slice(0,20));
+  for(const bad of ['','x+','(x','x)','sin','sin)','2**','|x','x|','if(x)','if(x>0,1)','max(1)','x==','sin^x','x;1','x=y=2','a.b','[x]','1+'+'('.repeat(60)+'x'+')'.repeat(60),'x+'.repeat(300)+'1','x'.repeat(250)])assert.throws(()=>compileExpression(bad),bad.slice(0,20));
 });
 test('domain errors give NaN rather than throwing',()=>{
   assert.ok(Number.isNaN(run('sqrt(x-5)')));assert.ok(Number.isNaN(run('ln(x-5)')));assert.equal(run('1/(x-2)'),Infinity);
@@ -46,21 +46,21 @@ test('curves break at asymptotes and domain gaps',()=>{
   assert.ok(sampleCurve(compileExpression('sqrt(x)').evaluate,{},view)[0][0].x>=0);
 });
 test('features: roots, vertex, intercept, intersections come out numerically',()=>{
-  const f=compileExpression('(x-2)^2-1').evaluate,features=findFeatures([f],{},view,['y']);
+  const f=compileExpression('(x-2)^2-1').evaluate,features=findFeatures([{evaluate:f}],{},view,['y']);
   const by=kind=>features.filter(x=>x.kind===kind);
   assert.equal(by('root').length,2);near(by('root')[0].x,1,1e-4);near(by('root')[1].x,3,1e-4);
   assert.equal(by('extremum').length,1);near(by('extremum')[0].x,2,1e-4);near(by('extremum')[0].y,-1,1e-4);assert.equal(by('extremum')[0].max,false);
   near(by('y-intercept')[0].y,3);
-  const cross=findFeatures([compileExpression('2x+3').evaluate,compileExpression('11').evaluate],{},{x0:-10,x1:10,y0:-12,y1:14},['a','b']).filter(x=>x.kind==='intersection');
+  const cross=findFeatures([{evaluate:compileExpression('2x+3').evaluate},{evaluate:compileExpression('11').evaluate}],{},{x0:-10,x1:10,y0:-12,y1:14},['a','b']).filter(x=>x.kind==='intersection');
   assert.equal(cross.length,1);near(cross[0].x,4,1e-4);near(cross[0].y,11,1e-4);
-  assert.equal(findFeatures([compileExpression('1/x').evaluate],{},view,['y']).filter(x=>x.kind==='root').length,0);
+  assert.equal(findFeatures([{evaluate:compileExpression('1/x').evaluate}],{},view,['y']).filter(x=>x.kind==='root').length,0);
 });
 
-test('a graph needs a caption and prose beside it',()=>{
+test('a graph needs a caption and explains itself without surrounding prose',()=>{
   const {caption,...noCaption}=JSON.parse(spec());assert.throws(()=>parseGraphSpec(JSON.stringify(noCaption)));assert.throws(()=>parseGraphSpec(spec({caption:'  '})));
-  const alone=[{type:'graph',value:spec()}];validateContent(alone);assert.equal(alone.length,0);
-  const withText=[{type:'graph',value:spec()},{type:'text',value:'This shows the curve.'}];validateContent(withText);assert.equal(withText.length,2);
-  assert.match(renderToStaticMarkup(createElement(RichContent,{content:withText})),/Shows the curve\./);
+  const alone=[{type:'graph',value:spec({experiments:['Drag the sliders.']})}];validateContent(alone);assert.equal(alone.length,1);
+  const html=renderToStaticMarkup(createElement(RichContent,{content:alone}));assert.match(html,/Shows the curve\./);assert.match(html,/Drag the sliders\./);
+  for(const bad of [{experiments:'x'},{experiments:['a','b','c','d','e']},{experiments:['']},{experiments:[1]}])assert.throws(()=>parseGraphSpec(spec(bad)),JSON.stringify(bad));
 });
 test('graph segments are validated per segment and removed when bad',()=>{
   const t={type:'text',value:'See '},good={type:'graph',value:spec()},bad={type:'graph',value:'{"expressions":[{"expr":"zz"}]}'};
@@ -69,8 +69,8 @@ test('graph segments are validated per segment and removed when bad',()=>{
   assert.throws(()=>validateContent([{type:'graph',value:1}]));
 });
 test('graph segments render as an interactive panel; unusable ones degrade',()=>{
-  const html=renderToStaticMarkup(createElement(RichContent,{content:[{type:'text',value:'Look.'},{type:'graph',value:spec({experiment:'Set h to 2.'})}]}));
-  assert.ok(html.includes('Look.'));assert.ok(html.includes('type="range"'));assert.ok(html.includes('Try this: Set h to 2.'));assert.ok(html.includes('<polyline'));assert.match(html,/local minimum at \(2, -1\)/);
+  const html=renderToStaticMarkup(createElement(RichContent,{content:[{type:'text',value:'Look.'},{type:'graph',value:spec({experiments:['Set h to 2.','Make a negative.']})}]}));
+  assert.ok(html.includes('Look.'));assert.ok(html.includes('type="range"'));assert.ok(html.includes('Things to try'));assert.ok(html.includes('<li>Set h to 2.</li>'));assert.ok(html.includes('<li>Make a negative.</li>'));assert.ok(html.includes('<polyline'));assert.match(html,/local minimum at \(2, -1\)/);
   assert.ok(renderToStaticMarkup(createElement(RichContent,{content:[{type:'graph',value:'nope'}]})).includes('could not be drawn'));
 });
 
@@ -113,6 +113,70 @@ test('intuition is an optional, validated section that can hold a graph',()=>{
   const prose={type:'text',value:'The lines meet where both equations agree.'};
   const ok=validateResponse({...base,intuition:[prose,{type:'graph',value:spec()}]});assert.equal(ok.intuition.length,2);
   assert.throws(()=>validateResponse({...base,intuition:[{type:'text',value:1}]}));
-  assert.deepEqual(validateResponse({...base,intuition:[{type:'graph',value:spec()}]}).intuition,[]);
+  assert.equal(validateResponse({...base,intuition:[{type:'graph',value:spec()}]}).intuition.length,1);
   const step=validateResponse({...base,steps:[{content:[prose,{type:'graph',value:spec()}]}]});assert.equal(step.steps[0].content.length,2);
+});
+
+import {compileCurve} from '../lib/graph/expression.ts';
+import {implicitSegments} from '../lib/graph/plot.ts';
+test('absolute value bars, including nesting and implicit multiplication',()=>{
+  near(run('|x-5|'),3);near(run('2|x|'),4);near(run('||x|-5|'),3);near(run('|x||x-4|'),4);near(run('|x|+|x-4|'),4);near(run('abs(x-5)+|1-x|'),4);near(run('|-x^2|'),4);
+});
+test('trig functions without parentheses and with exponents',()=>{
+  near(run('sin x',{x:Math.PI/2}),1);near(run('sin 2x',{x:Math.PI/4}),1);near(run('2 sin x cos x',{x:Math.PI/4}),1);near(run('sin x+1',{x:0}),1);near(run('sin^2 x',{x:Math.PI/2}),1);near(run('sin^2(x)+cos^2(x)',{x:1.3}),1);near(run('cos x^2',{x:2}),Math.cos(4));near(run('sin x/2',{x:Math.PI/2}),.5);near(run('sqrt x',{x:9}),3);near(run('sin(x)^2',{x:Math.PI/2}),1);near(run('tan^-1 x',{x:1}),Math.PI/4);near(run('sin^-1(x)',{x:1}),Math.PI/2);near(run('sin^(-1)(x)',{x:1}),Math.PI/2);near(run('sin^3 x',{x:Math.PI/2}),1);
+});
+test('piecewise functions with if, comparisons, max, min and rounding',()=>{
+  near(run('if(x<0,-x,x^2)',{x:-3}),3);near(run('if(x<0,-x,x^2)',{x:3}),9);near(run('if(x<-1,2,if(x<1,x^2+1,3-x))',{x:0}),1);near(run('if(x<-1,2,if(x<1,x^2+1,3-x))',{x:2}),1);
+  near(run('if(x>=2,1,0)'),1);near(run('if(x==2,7,0)'),7);near(run('if(x<=1,1,0)'),0);near(run('max(x,3)'),3);near(run('min(x,3)'),2);near(run('floor(2.7)+ceil(2.1)+sign(-5)'),4);
+  assert.equal(run('if(x>0,ln(x),0)',{x:-1}),0);assert.ok(Number.isNaN(run('if(x>0,1,2)',{x:NaN})));
+});
+test('equations in x and y compile as implicit curves; functions stay functions',()=>{
+  assert.equal(compileCurve('x^2+y^2=25').kind,'implicit');assert.equal(compileCurve('y=2x+1').kind,'function');assert.equal(compileCurve('f(x)=x^2').kind,'function');assert.equal(compileCurve('x^2').kind,'function');assert.equal(compileCurve('x=3').kind,'implicit');assert.equal(compileCurve('2x+1=y').kind,'implicit');
+  assert.equal(compileCurve('y=if(x<0,1,2)').kind,'function');assert.equal(compileCurve('y=if(x<=0,1,2)').kind,'function');
+  for(const bad of ['x=y=1','=3','x^2+y^2=','x=']) assert.throws(()=>compileCurve(bad),bad);
+  assert.equal(compileCurve('x^2+y^2=25').evaluate({x:3,y:4}),0);
+});
+test('piecewise LaTeX reads as one definition',()=>{
+  const tex=toLatex(compileExpression('if(x<-1,2,if(x<1,x^2+1,3-x))').node);
+  assert.ok(tex.startsWith(String.raw`\begin{cases}`));assert.equal(tex.split(String.raw`\text{if }`).length,3);assert.ok(tex.includes(String.raw`\text{otherwise}`));
+  assert.equal(toLatex(compileExpression('max(x,2)').node),String.raw`\max\left(x,2\right)`);
+});
+test('marching squares traces a circle and other implicit curves',()=>{
+  const win={x0:-8,x1:8,y0:-6,y1:6},seg=implicitSegments(compileCurve('x^2+y^2=25').evaluate,{},win);
+  assert.ok(seg.length>400);
+  for(let k=0;k<seg.length;k+=2)near(Math.hypot(seg[k],seg[k+1]),5,.08);
+  assert.equal(implicitSegments(compileCurve('x^2+y^2=-1').evaluate,{},win).length,0);
+  const vertical=implicitSegments(compileCurve('x=3').evaluate,{},win);assert.ok(vertical.length>0);for(let k=0;k<vertical.length;k+=2)near(vertical[k],3,1e-9);
+  const hyperbola=implicitSegments(compileCurve('x*y=1').evaluate,{},win);assert.ok(hyperbola.length>0);
+});
+test('features for implicit curves: x-intercepts and intersections with a line',()=>{
+  const win={x0:-8,x1:8,y0:-8,y1:8},items=[{evaluate:compileCurve('x^2+y^2=25').evaluate,implicit:true},{evaluate:compileCurve('y=x+1').evaluate}];
+  const f=findFeatures(items,{},win,['circle','line']);
+  const roots=f.filter(p=>p.kind==='root').map(p=>p.x).sort((a,b)=>a-b);near(roots[0],-5,1e-4);near(roots.at(-1),5,1e-4);
+  const cross=f.filter(p=>p.kind==='intersection').sort((a,b)=>a.x-b.x);assert.equal(cross.length,2);
+  near(cross[0].x,(-1-Math.sqrt(49))/2,1e-4);near(cross[1].x,(-1+Math.sqrt(49))/2,1e-4);for(const p of cross)near(p.x*p.x+p.y*p.y,25,1e-4);
+  assert.equal(findFeatures([items[0],{evaluate:compileCurve('x^2+y^2=9').evaluate,implicit:true}],{},win,['a','b']).filter(p=>p.kind==='intersection').length,0);
+});
+test('piecewise curves break at jumps but steep continuous curves stay whole',()=>{
+  assert.equal(sampleCurve(fn('if(x<0,-1,1)'),{},view).length,2);
+  assert.equal(sampleCurve(fn('floor(x)'),{},view).length>=10,true);
+  assert.equal(sampleCurve(fn('100x'),{},view).length,1);
+  assert.equal(sampleCurve(fn('abs(x)'),{},view).length,1);
+  assert.equal(sampleCurve(fn('if(x<0,-x,x^2)'),{},view).length,1);
+  assert.equal(findFeatures([{evaluate:fn('if(x<0,-1,1)')}],{},view,['s']).filter(p=>p.kind==='root').length,0);
+});
+test('graph specs accept implicit curves but not shading or points on them',()=>{
+  const circle=spec({expressions:[{expr:'x^2+y^2=r^2'}],params:[{name:'r',value:3,min:1,max:6}]});
+  assert.equal(parseGraphSpec(circle).expressions.length,1);
+  assert.throws(()=>parseGraphSpec(spec({expressions:[{expr:'x^2+y^2=r^2'}],params:[{name:'r',value:3,min:1,max:6}],shade:[{above:0}]})));
+  assert.throws(()=>parseGraphSpec(spec({expressions:[{expr:'x^2+y^2=r^2'}],params:[{name:'r',value:3,min:1,max:6}],point:{expression:0}})));
+  assert.throws(()=>parseGraphSpec(spec({expressions:[{expr:'y^2+y=-9'}],params:[]})));// nothing to draw in the window
+  assert.throws(()=>parseGraphSpec(spec({expressions:[{expr:'x+y'}],params:[]})),/y/);// a function may not use y
+  const html=renderToStaticMarkup(createElement(RichContent,{content:[{type:'graph',value:circle}]}));
+  assert.ok(html.includes('<path'));assert.match(html,/x\^\{2\}/);assert.ok(html.includes('x-intercept')||html.includes('crosses the x-axis at x = -3'));
+});
+test('piecewise and absolute value graphs render with their own explanation',()=>{
+  const value=spec({expressions:[{expr:'if(x<0,-x,x^2)'}],params:[],caption:'Absolute value on the left, a parabola on the right.',experiments:['Trace across x = 0.']});
+  const html=renderToStaticMarkup(createElement(RichContent,{content:[{type:'graph',value}]}));
+  assert.ok(html.includes('cases'));assert.ok(html.includes('Trace across x = 0.'));assert.ok(html.includes('Absolute value on the left'));
 });

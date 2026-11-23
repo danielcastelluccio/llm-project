@@ -1,9 +1,9 @@
 'use client';
 import {useMemo,useRef,useState,type KeyboardEvent,type PointerEvent} from 'react';
 import {Minus,Plus,RotateCcw} from 'lucide-react';
-import {compileExpression,substitute,toLatex} from '../lib/graph/expression';
+import {compileCurve,substitute,toLatex} from '../lib/graph/expression';
 import {parseGraphSpec,paramScope,type GraphSpec} from '../lib/graph/spec';
-import {findFeatures,formatValue,niceTicks,sampleCurve,shadeRegion,slopeAt,type Feature,type View} from '../lib/graph/plot';
+import {findFeatures,formatValue,implicitSegments,niceTicks,sampleCurve,shadeRegion,slopeAt,type Feature,type View} from '../lib/graph/plot';
 import {Equation} from './Equation';
 
 const W=480,H=320,COLORS=['#365b44','#b5651d','#3b6ea5','#8a4f7d'],MIN_SPAN=1e-3,MAX_SPAN=1e4;
@@ -27,8 +27,8 @@ export default function GraphPanel({json}:{json:string}) {
 }
 
 function Graph({spec}:{spec:GraphSpec}) {
-  const compiled=useMemo(()=>spec.expressions.map(e=>compileExpression(e.expr)),[spec]);
-  const labels=spec.expressions.map((e,i)=>e.label||(spec.expressions.length>1?`Curve ${i+1}`:'y'));
+  const compiled=useMemo(()=>spec.expressions.map(e=>compileCurve(e.expr)),[spec]);
+  const labels=spec.expressions.map((e,i)=>e.label||(compiled[i].kind==='implicit'?e.expr:spec.expressions.length>1?`Curve ${i+1}`:'y'));
   const [values,setValues]=useState<Record<string,number>>(()=>Object.fromEntries(spec.params.map(p=>[p.name,p.value])));
   const [view,setView]=useState<View>(()=>initialView(spec));
   const [hoverX,setHoverX]=useState<number|null>(null);
@@ -36,8 +36,8 @@ function Graph({spec}:{spec:GraphSpec}) {
   const drag=useRef<{x:number;y:number;view:View}|null>(null),pointDrag=useRef(false);
 
   const scope=useMemo(()=>paramScope(spec,values),[spec,values]);
-  const curves=useMemo(()=>compiled.map(c=>sampleCurve(c.evaluate,{...scope},view)),[compiled,scope,view]);
-  const features=useMemo(()=>findFeatures(compiled.map(c=>c.evaluate),{...scope},view,labels),[compiled,scope,view]);// eslint-disable-line react-hooks/exhaustive-deps
+  const curves=useMemo(()=>compiled.map(c=>c.kind==='implicit'?{segments:implicitSegments(c.evaluate,{...scope},view)}:{lines:sampleCurve(c.evaluate,{...scope},view)}),[compiled,scope,view]);
+  const features=useMemo(()=>findFeatures(compiled.map(c=>({evaluate:c.evaluate,implicit:c.kind==='implicit'})),{...scope},view,labels),[compiled,scope,view]);// eslint-disable-line react-hooks/exhaustive-deps
 
   const shadings=useMemo(()=>spec.shade.map(sh=>shadeRegion(sh.above===undefined?zero:compiled[sh.above].evaluate,sh.below===undefined?zero:compiled[sh.below].evaluate,{...scope},view)),[spec,compiled,scope,view]);
   const shadeSentences=spec.shade.map((sh,i)=>{
@@ -56,6 +56,11 @@ function Graph({spec}:{spec:GraphSpec}) {
     if(Number.isFinite(pointFn({...scope,x:next})))setPointX(next);
   };
   const sx=(x:number)=>(x-view.x0)/(view.x1-view.x0)*W,sy=(y:number)=>H-(y-view.y0)/(view.y1-view.y0)*H;
+  const segmentPath=(seg:number[])=>{
+    let d='';
+    for(let k=0;k<seg.length;k+=4)d+=`M${sx(seg[k]).toFixed(1)} ${sy(seg[k+1]).toFixed(1)}L${sx(seg[k+2]).toFixed(1)} ${sy(seg[k+3]).toFixed(1)}`;
+    return d;
+  };
   const xTicks=niceTicks(view.x0,view.x1),yTicks=niceTicks(view.y0,view.y1,5);
   const axisY=Math.min(H-14,Math.max(12,sy(0))),axisX=Math.min(W-6,Math.max(6,sx(0)));
   const modified=spec.params.some(p=>values[p.name]!==p.value)||(!!spec.point&&pointX!==spec.point.x);
@@ -88,14 +93,15 @@ function Graph({spec}:{spec:GraphSpec}) {
     else if(e.key==='0'){e.preventDefault();setView(initialView(spec));}
   };
 
-  const equations=compiled.map((c,i)=>`${labels[i]}=${toLatex(substitute(c.node,scope))}`);
+  // A function shows as "y = ..." (or f(x) = ... when the model named it that); an implicit curve as its own equation.
+  const equations=compiled.map((c,i)=>c.kind==='implicit'?`${toLatex(substitute(c.lhs!,scope))}=${toLatex(substitute(c.rhs!,scope))}`:`${/^[a-z]\(x\)$/i.test(spec.expressions[i].label??'')?spec.expressions[i].label:'y'}=${toLatex(substitute(c.node,scope))}`);
   const description=`Graph of ${spec.expressions.map((e,i)=>`${labels[i]} = ${e.expr}`).join('; ')}`
     +(spec.params.length?`. ${spec.params.map(p=>`${p.name} = ${formatValue(values[p.name])}`).join(', ')}`:'')
     +`. Showing x from ${formatValue(view.x0)} to ${formatValue(view.x1)} and y from ${formatValue(view.y0)} to ${formatValue(view.y1)}. `
     +(features.length?features.map(featureText).join('. ')+'.':'No special points are visible.')
     +shadeSentences.map(t=>` Shaded: ${t}.`).join('')
     +(spec.point&&Number.isFinite(pointY)?` Movable point at (${formatValue(pointX)}, ${formatValue(pointY)})${Number.isFinite(slope)?` with slope ${formatValue(slope)}`:''}.`:'');
-  const hover=hoverX===null?null:compiled.map(c=>{const y=c.evaluate({...scope,x:hoverX});return Number.isFinite(y)?y:null;});
+  const hover=hoverX===null?null:compiled.map(c=>{if(c.kind==='implicit')return null;const y=c.evaluate({...scope,x:hoverX});return Number.isFinite(y)?y:null;});
 
   return <span className="graph-panel" role="group" aria-label={spec.title||'Interactive graph'}>
     {spec.title&&<strong className="graph-title">{spec.title}</strong>}
@@ -110,7 +116,9 @@ function Graph({spec}:{spec:GraphSpec}) {
       {yTicks.filter(t=>t!==0).map(t=><text key={`ty${t}`} x={axisX+4} y={sy(t)-3} className="graph-tick">{formatValue(t)}</text>)}
       <g>
         {shadings.map((sh,i)=>sh.polygons.map((poly,j)=><polygon key={`s${i}-${j}`} points={poly.map(p=>`${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ')} fill={COLORS[spec.shade[i].above??spec.shade[i].below!]} fillOpacity={.17} stroke="none"/>))}
-        {curves.map((lines,i)=>lines.map((line,j)=><polyline key={`${i}-${j}`} points={line.map(p=>`${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ')} fill="none" stroke={COLORS[i]} strokeWidth={2.2} strokeLinejoin="round"/>))}
+        {curves.map((curve,i)=>curve.segments
+          ?<path key={i} d={segmentPath(curve.segments)} fill="none" stroke={COLORS[i]} strokeWidth={2.2} strokeLinecap="round"/>
+          :curve.lines!.map((line,j)=><polyline key={`${i}-${j}`} points={line.map(p=>`${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ')} fill="none" stroke={COLORS[i]} strokeWidth={2.2} strokeLinejoin="round"/>))}
         {features.map((f,i)=><circle key={i} cx={sx(f.x)} cy={sy(f.y)} r={4.5} className={`graph-point graph-point-${f.kind}`}><title>{featureText(f)}</title></circle>)}
         {spec.point&&Number.isFinite(pointY)&&Number.isFinite(slope)&&Math.abs(slope)<1e6&&<line x1={0} x2={W} y1={sy(pointY+slope*(view.x0-pointX))} y2={sy(pointY+slope*(view.x1-pointX))} className="graph-tangent"/>}
         {hoverX!==null&&<line x1={sx(hoverX)} x2={sx(hoverX)} y1={0} y2={H} className="graph-hover"/>}
@@ -149,6 +157,6 @@ function Graph({spec}:{spec:GraphSpec}) {
       </span>;})}</span>}
     {shadeSentences.length>0&&<ul className="graph-features graph-shaded">{shadeSentences.map((t,i)=><li key={i}>Shaded: {t}.</li>)}</ul>}
     {features.length>0&&<ul className="graph-features">{features.map((f,i)=><li key={i}>{featureText(f)}</li>)}</ul>}
-    {spec.experiment&&<span className="graph-experiment">Try this: {spec.experiment}</span>}
+    {spec.experiments.length>0&&<span className="graph-experiment"><strong>Things to try</strong><ul>{spec.experiments.map((text,i)=><li key={i}>{text}</li>)}</ul></span>}
   </span>;
 }

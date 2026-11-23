@@ -21,11 +21,10 @@ export function spaceInlineMath(content:Content):Content {
   });
 }
 export function plainText(content:Content):string {return joinParts(spaceInlineMath(content));}
-// A graph is an optional extra: one that fails validation, has no prose beside it, or exceeds the per-field limit
-// is removed in place so the rest of the explanation still displays.
+// A graph is an optional extra: one that fails validation or exceeds the per-field limit is removed in place
+// so the rest of the explanation still displays.
 function dropBadGraphs(content:Content) {
   let kept=0;
-  if(!content.some(part=>part.type==='text'&&part.value.trim())){for(let i=content.length-1;i>=0;i--)if(content[i].type==='graph')content.splice(i,1);return;}
   for(let i=content.length-1;i>=0;i--){
     if(content[i].type!=='graph')continue;
     try{parseGraphSpec(content[i].value);}catch{content.splice(i,1);}

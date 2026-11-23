@@ -22,7 +22,19 @@ function bisect(fn:Evaluator,scope:Scope,a:number,b:number):{x:number;residual:n
   return {x,residual:Math.abs(at(fn,scope,x))};
 }
 
-// Polylines for the visible x range. A line is never drawn across a gap in the domain or a vertical asymptote.
+// A big change between two neighbouring samples is a real jump (an asymptote or a piecewise step) only if it survives
+// zooming in on the interval; a steep but continuous curve flattens out as the interval shrinks.
+function isJump(fn:Evaluator,scope:Scope,a:number,b:number,yRange:number):boolean {
+  let lo=a,hi=b,flo=at(fn,scope,lo),fhi=at(fn,scope,hi);
+  for(let i=0;i<24;i++){
+    const m=(lo+hi)/2,fm=at(fn,scope,m);
+    if(!Number.isFinite(fm))return true;
+    if(Math.abs(fm-flo)>Math.abs(fhi-fm)){hi=m;fhi=fm;}else{lo=m;flo=fm;}
+  }
+  return Math.abs(fhi-flo)>yRange*.02;
+}
+
+// Polylines for the visible x range. A line is never drawn across a gap in the domain, a vertical asymptote or a jump.
 export function sampleCurve(fn:Evaluator,scope:Scope,view:View):Point[][] {
   const lines:Point[][]=[];let line:Point[]=[];
   const yRange=view.y1-view.y0;let prev:Point|null=null;
@@ -31,10 +43,7 @@ export function sampleCurve(fn:Evaluator,scope:Scope,view:View):Point[][] {
     const x=view.x0+(view.x1-view.x0)*i/SAMPLES,y=at(fn,scope,x);
     if(!Number.isFinite(y)){flush();prev=null;continue;}
     const point={x,y:Math.max(-CLAMP,Math.min(CLAMP,y))};
-    if(prev&&sign(prev.y)*sign(point.y)<0&&Math.abs(point.y-prev.y)>yRange*.5){
-      const {residual}=bisect(fn,scope,prev.x,point.x);
-      if(residual>yRange)flush();
-    }
+    if(prev&&Math.abs(point.y-prev.y)>yRange*.05&&isJump(fn,scope,prev.x,x,yRange))flush();
     line.push(point);prev=point;
   }
   flush();
@@ -77,19 +86,33 @@ function extrema(fn:Evaluator,scope:Scope,view:View):{x:number;y:number;max:bool
 const dedupe=(xs:number[],tolerance:number)=>xs.filter((x,i)=>i===0||Math.abs(x-xs[i-1])>tolerance);
 const MAX_FEATURES=12;
 
+export type CurveEval={evaluate:Evaluator;implicit?:boolean};
+
 // Notable points computed numerically from the curves, so they stay correct whatever expression the model supplies.
-export function findFeatures(fns:Evaluator[],scope:Scope,view:View,labels:string[]):Feature[] {
+// An implicit curve (evaluated as F(x, y) with scope.y set) contributes its x-intercepts and where it meets a function.
+export function findFeatures(curves:CurveEval[],scope:Scope,view:View,labels:string[]):Feature[] {
   const yRange=view.y1-view.y0,tolerance=(view.x1-view.x0)/SAMPLES*2,features:Feature[]=[];
   const inView=(p:Point)=>Number.isFinite(p.y)&&p.y>=view.y0&&p.y<=view.y1;
-  fns.forEach((fn,index)=>{
-    for(const x of dedupe(roots(fn,scope,view,yRange),tolerance))features.push({kind:'root',x,y:0,expression:index,label:labels[index]});
-    for(const e of extrema(fn,scope,view).slice(0,6))if(inView(e))features.push({kind:'extremum',x:e.x,y:e.y,expression:index,label:labels[index],max:e.max});
-    if(view.x0<=0&&view.x1>=0){const y=at(fn,scope,0);if(inView({x:0,y}))features.push({kind:'y-intercept',x:0,y,expression:index,label:labels[index]});}
+  const withY=(fn:Evaluator,implicit:Evaluator):Evaluator=>s=>{s.y=fn(s);return implicit(s);};
+  curves.forEach((curve,index)=>{
+    const label=labels[index];
+    if(curve.implicit){
+      const onAxis:Evaluator=s=>{s.y=0;return curve.evaluate(s);};
+      for(const x of dedupe(roots(onAxis,scope,view,yRange),tolerance))features.push({kind:'root',x,y:0,expression:index,label});
+      return;
+    }
+    const fn=curve.evaluate;
+    for(const x of dedupe(roots(fn,scope,view,yRange),tolerance))features.push({kind:'root',x,y:0,expression:index,label});
+    for(const e of extrema(fn,scope,view).slice(0,6))if(inView(e))features.push({kind:'extremum',x:e.x,y:e.y,expression:index,label,max:e.max});
+    if(view.x0<=0&&view.x1>=0){const y=at(fn,scope,0);if(inView({x:0,y}))features.push({kind:'y-intercept',x:0,y,expression:index,label});}
   });
-  for(let i=0;i<fns.length;i++)for(let j=i+1;j<fns.length;j++){
-    const difference:Evaluator=s=>{return fns[i](s)-fns[j](s);};
+  for(let i=0;i<curves.length;i++)for(let j=i+1;j<curves.length;j++){
+    const a=curves[i],b=curves[j];
+    if(a.implicit&&b.implicit)continue;
+    const difference:Evaluator=a.implicit?withY(b.evaluate,a.evaluate):b.implicit?withY(a.evaluate,b.evaluate):s=>a.evaluate(s)-b.evaluate(s);
+    const fn=a.implicit?b.evaluate:a.evaluate;
     for(const x of dedupe(roots(difference,scope,view,yRange),tolerance)){
-      const y=at(fns[i],scope,x);
+      const y=at(fn,scope,x);
       if(inView({x,y}))features.push({kind:'intersection',x,y,expression:i,label:`${labels[i]} and ${labels[j]}`});
     }
   }
@@ -155,4 +178,30 @@ export function shadeRegion(upper:Evaluator,lower:Evaluator,scope:Scope,view:Vie
 export function slopeAt(fn:Evaluator,scope:Scope,x:number):number {
   const h=1e-5*Math.max(1,Math.abs(x));
   return (at(fn,scope,x+h)-at(fn,scope,x-h))/(2*h);
+}
+
+// Marching squares: line segments [x1,y1,x2,y2,...] (data coordinates) along F(x, y) = 0 across the window.
+export function implicitSegments(F:Evaluator,scope:Scope,view:View,cols=160,rows=100):number[] {
+  const width=cols+1,values=new Float64Array(width*(rows+1));
+  const xAt=(i:number)=>view.x0+(view.x1-view.x0)*i/cols,yAt=(j:number)=>view.y1-(view.y1-view.y0)*j/rows;
+  for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){scope.x=xAt(i);scope.y=yAt(j);values[j*width+i]=F(scope);}
+  const out:number[]=[];
+  const segment=(p:number[],q:number[])=>out.push(p[0],p[1],q[0],q[1]);
+  for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+    const a=values[j*width+i],b=values[j*width+i+1],c=values[(j+1)*width+i+1],d=values[(j+1)*width+i];
+    if(![a,b,c,d].every(Number.isFinite))continue;
+    const pa=a>=0,pb=b>=0,pc=c>=0,pd=d>=0;
+    if(pa===pb&&pb===pc&&pc===pd)continue;
+    const x0=xAt(i),x1=xAt(i+1),y0=yAt(j),y1=yAt(j+1);
+    const top=pa!==pb?[x0+(x1-x0)*(a/(a-b)),y0]:null,right=pb!==pc?[x1,y0+(y1-y0)*(b/(b-c))]:null;
+    const bottom=pd!==pc?[x0+(x1-x0)*(d/(d-c)),y1]:null,left=pa!==pd?[x0,y0+(y1-y0)*(a/(a-d))]:null;
+    const points=[top,right,bottom,left].filter((p):p is number[]=>p!==null);
+    if(points.length===2)segment(points[0],points[1]);
+    else if(points.length===4){
+      // Saddle: the centre value decides which pair of corners the curve separates.
+      if(((a+b+c+d)/4>=0)===pa){segment(top!,right!);segment(bottom!,left!);}
+      else{segment(top!,left!);segment(right!,bottom!);}
+    }
+  }
+  return out;
 }

@@ -1,4 +1,5 @@
-import {compileExpression,CONSTANTS,ExpressionError} from './expression';
+import {compileCurve,CONSTANTS,ExpressionError} from './expression';
+import {implicitSegments} from './plot';
 
 export type GraphParam={name:string;value:number;min:number;max:number;step:number;caption?:string};
 export type GraphExpression={expr:string;label?:string};
@@ -6,11 +7,11 @@ export type GraphExpression={expr:string;label?:string};
 export type GraphShade={above?:number;below?:number};
 // A point the learner can drag along one curve, optionally with its tangent line.
 export type GraphPoint={expression:number;x:number;tangent:boolean};
-export type GraphSpec={title?:string;caption:string;expressions:GraphExpression[];params:GraphParam[];x:[number,number];y:[number,number];shade:GraphShade[];point?:GraphPoint;experiment?:string};
+export type GraphSpec={title?:string;caption:string;expressions:GraphExpression[];params:GraphParam[];x:[number,number];y:[number,number];shade:GraphShade[];point?:GraphPoint;experiments:string[]};
 
 export const MAX_GRAPH_JSON=3000,MAX_GRAPHS_PER_CONTENT=3;
-const KEYS=['title','caption','expressions','params','x','y','shade','point','experiment'],SHADE_KEYS=['above','below'],POINT_KEYS=['expression','x','tangent'],PARAM_KEYS=['name','value','min','max','step','caption'],EXPRESSION_KEYS=['expr','label'];
-const LIMIT=1e4;
+const KEYS=['title','caption','expressions','params','x','y','shade','point','experiments'],SHADE_KEYS=['above','below'],POINT_KEYS=['expression','x','tangent'],PARAM_KEYS=['name','value','min','max','step','caption'],EXPRESSION_KEYS=['expr','label'];
+const LIMIT=1e4,MAX_EXPERIMENTS=4;
 
 const record=(value:unknown,keys:string[],what:string)=>{
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw new Error(`Invalid graph ${what}`);
@@ -87,14 +88,22 @@ export function parseGraphSpec(json:string):GraphSpec {
   }
   const caption=optionalText(v.caption,300,'caption');
   if(!caption?.trim())throw new Error('A graph needs a caption saying what it shows');
-  const spec:GraphSpec={title:optionalText(v.title,80,'title'),caption,expressions,params,x,y:range(v.y,'y'),shade,point,experiment:optionalText(v.experiment,200,'experiment')};
-  const allowed=new Set(['x',...Object.keys(CONSTANTS),...params.map(p=>p.name)]);
+  const rawExperiments=v.experiments===undefined?[]:v.experiments;
+  if(!Array.isArray(rawExperiments)||rawExperiments.length>MAX_EXPERIMENTS)throw new Error(`A graph allows at most ${MAX_EXPERIMENTS} suggested experiments`);
+  const experiments=rawExperiments.map(item=>{const text=optionalText(item,200,'experiment');if(!text?.trim())throw new Error('Invalid graph experiment');return text;});
+  const spec:GraphSpec={title:optionalText(v.title,80,'title'),caption,expressions,params,x,y:range(v.y,'y'),shade,point,experiments};
   const scope=paramScope(spec);let visible=false;
-  for(const {expr} of expressions){
-    let compiled;try{compiled=compileExpression(expr);}catch(error){throw error instanceof ExpressionError?error:new Error('Invalid graph expression');}
-    for(const name of compiled.vars)if(!allowed.has(name))throw new Error(`Graph uses "${name}", which is not x or a declared parameter`);
-    for(let i=0;i<=40&&!visible;i++){scope.x=spec.x[0]+(spec.x[1]-spec.x[0])*i/40;if(Number.isFinite(compiled.evaluate(scope)))visible=true;}
-  }
-  if(!visible)throw new Error('Graph expressions are undefined across the whole x range');
+  const curves=expressions.map(({expr})=>{
+    try{return compileCurve(expr);}catch(error){throw error instanceof ExpressionError?error:new Error('Invalid graph expression');}
+  });
+  curves.forEach(curve=>{
+    const allowed=new Set(['x',...(curve.kind==='implicit'?['y']:[]),...Object.keys(CONSTANTS),...params.map(p=>p.name)]);
+    for(const name of curve.vars)if(!allowed.has(name))throw new Error(`Graph uses "${name}", which is not ${curve.kind==='implicit'?'x, y':'x'} or a declared parameter`);
+    if(visible)return;
+    if(curve.kind==='implicit')visible=implicitSegments(curve.evaluate,{...scope},{x0:spec.x[0],x1:spec.x[1],y0:spec.y[0],y1:spec.y[1]},50,50).length>0;
+    else for(let i=0;i<=40&&!visible;i++){scope.x=spec.x[0]+(spec.x[1]-spec.x[0])*i/40;if(Number.isFinite(curve.evaluate(scope)))visible=true;}
+  });
+  for(const item of [...shade.flatMap(sh=>[sh.above,sh.below]),point?.expression])if(item!==undefined&&curves[item].kind!=='function')throw new Error('Shading and movable points need an expression of the form y = f(x)');
+  if(!visible)throw new Error('Graph expressions are undefined across the whole window');
   return spec;
 }
