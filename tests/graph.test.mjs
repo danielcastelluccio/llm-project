@@ -180,3 +180,15 @@ test('piecewise and absolute value graphs render with their own explanation',()=
   const html=renderToStaticMarkup(createElement(RichContent,{content:[{type:'graph',value}]}));
   assert.ok(html.includes('cases'));assert.ok(html.includes('Trace across x = 0.'));assert.ok(html.includes('Absolute value on the left'));
 });
+
+test('only a solution keeps an answer box; other responses move that text into the body',()=>{
+  const t=value=>[{type:'text',value}];
+  const base={title:'T',formatted_problem:t('Why is a square a rectangle?'),intro:t('Intro.'),steps:[],intuition:[]};
+  const solution=validateResponse({...base,kind:'solution',answer:t('x = 4'),closing:t('Done.')});
+  assert.deepEqual(solution.answer,t('x = 4'));assert.deepEqual(solution.closing,t('Done.'));
+  const explanation=validateResponse({...base,kind:'explanation',answer:t('A square has four right angles.'),closing:t('Hope that helps.')});
+  assert.deepEqual(explanation.answer,[]);assert.equal(plainText(explanation.closing),'A square has four right angles.\n\nHope that helps.');
+  const noClosing=validateResponse({...base,kind:'clarification',answer:t('Which problem?'),closing:[]});
+  assert.deepEqual(noClosing.answer,[]);assert.deepEqual(noClosing.closing,t('Which problem?'));
+  const hint=validateResponse({...base,kind:'explanation',answer:[],closing:[]});assert.deepEqual(hint.closing,[]);
+});

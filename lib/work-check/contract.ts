@@ -1,4 +1,4 @@
-import {contentSchema,validateContent,plainText, schema as tutorSchema,validateResponse,type Content} from '../tutor/contract';
+import {contentSchema,validateContent,plainText,hasContent, schema as tutorSchema,validateResponse,type Content} from '../tutor/contract';
 export const stepAssessments=['correct','incorrect','missing_justification','dependent_on_error','unable_to_assess'] as const;
 export const finalAnswerStatuses=['correct','incorrect','incomplete','missing','equivalent_but_unfinished','conflicting_answers','unable_to_assess','not_applicable'] as const;
 export const overallStatuses=['correct','needs_correction','incomplete','needs_clarification'] as const;
@@ -50,7 +50,7 @@ export function validateEvaluation(value:unknown){
   if(v.review!==null||response.kind!=='clarification'||response.steps.length||response.answer.length)throw Error('Unclear submissions must request clarification without grading or solving.');
   return {interpretation,response,review:null};
  }
- if(response.kind!=='solution'||!plainText(response.answer).trim())throw Error('The evaluation must include a complete solution and final answer.');
+ if(response.kind!=='solution'||!hasContent(response.answer))throw Error('The evaluation must include a complete solution and final answer.');
  if(!interpretation.steps.length){
   if(v.review!==null)throw Error('No attempted work was provided to review.');
   if(plainText(interpretation.submitted_answer).trim())throw Error('The submitted answer must also be preserved as an attempted step.');

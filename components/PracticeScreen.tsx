@@ -52,12 +52,12 @@ function startNext(state:State,target:number):State{
  if(index<0)return {...state,pool:[],current:null};
  return {...state,pool:usable.filter((_,i)=>i!==index),current:newRun(usable[index])};
 }
-function TutorBody({response,showSolution}:{response:TutorResponse;showSolution:boolean}) {
+function TutorBody({response}:{response:TutorResponse}) {
     return (
         <>
             <RichContent content={response.intro}/>
             {response.steps.length>0&&<ol className="steps">{response.steps.map((step,n)=><li key={n}><span className="step-number">{n+1}</span><div>{step.title&&<strong className="step-title">{step.title}</strong>}<RichContent content={step.content}/></div></li>)}</ol>}
-            {response.answer.length>0&&<div className="answer"><p className="eyebrow">{showSolution?'FINAL ANSWER':'ANSWER'}</p><RichContent content={response.answer}/></div>}
+            {response.kind==='solution'&&response.answer.length>0&&<div className="answer"><p className="eyebrow">FINAL ANSWER</p><RichContent content={response.answer}/></div>}
             {response.intuition.length>0&&<div className="intuition"><p className="eyebrow">WHY THIS MAKES SENSE</p><RichContent content={response.intuition}/></div>}
             {response.closing.length>0&&<p className="closing"><RichContent content={response.closing}/></p>}
         </>
@@ -240,7 +240,7 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                                 <details className="practice-solution" open={current.status==='revealed'}>
                                     <summary>Full solution</summary>
                                     <div className="response-heading"><h3>{current.solution.response.title}</h3></div>
-                                    <TutorBody response={current.solution.response} showSolution/>
+                                    <TutorBody response={current.solution.response}/>
                                 </details>
                             )}
                             {finished&&current.solution&&(
@@ -249,7 +249,7 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                                     {current.qa.map((item,n)=>(
                                         <article key={n} className="tutor-response">
                                             <div className="learner-question"><span>You asked</span><p>{item.question}</p></div>
-                                            <TutorBody response={item.response} showSolution={false}/>
+                                            <TutorBody response={item.response}/>
                                         </article>
                                     ))}
                                     {current.qa.length===0&&<button className="suggestion" disabled={current.busy} onClick={()=>void ask('Why does this method work?')}>Why does this method work?</button>}

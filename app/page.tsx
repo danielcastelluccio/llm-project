@@ -238,9 +238,9 @@ export default function Home() {
                                                 </li>
                                             ))}
                                         </ol>
-                                        {r.response.answer.length > 0 && (
+                                        {r.response.kind === 'solution' && r.response.answer.length > 0 && (
                                             <div className="answer">
-                                                <p className="eyebrow">{r.response.kind === 'solution' ? 'FINAL ANSWER' : 'ANSWER'}</p>
+                                                <p className="eyebrow">FINAL ANSWER</p>
                                                 <RichContent content={r.response.answer} />
                                             </div>
                                         )}

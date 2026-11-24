@@ -13,16 +13,16 @@ export const MAX_GRAPH_JSON=3000,MAX_GRAPHS_PER_CONTENT=3;
 const KEYS=['title','caption','expressions','params','x','y','shade','point','experiments'],SHADE_KEYS=['above','below'],POINT_KEYS=['expression','x','tangent'],PARAM_KEYS=['name','value','min','max','step','caption'],EXPRESSION_KEYS=['expr','label'];
 const LIMIT=1e4,MAX_EXPERIMENTS=4;
 
-const record=(value:unknown,keys:string[],what:string)=>{
+export const record=(value:unknown,keys:string[],what:string)=>{
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw new Error(`Invalid graph ${what}`);
   return value as Record<string,unknown>;
 };
-const optionalText=(value:unknown,max:number,what:string)=>{
+export const optionalText=(value:unknown,max:number,what:string)=>{
   if(value===undefined||value===null||value==='')return undefined;
   if(typeof value!=='string'||value.length>max)throw new Error(`Invalid graph ${what}`);
   return value;
 };
-const finite=(value:unknown,what:string)=>{
+export const finite=(value:unknown,what:string)=>{
   if(typeof value!=='number'||!Number.isFinite(value)||Math.abs(value)>LIMIT)throw new Error(`Invalid graph ${what}`);
   return value;
 };
@@ -37,6 +37,24 @@ const defaultStep=(min:number,max:number)=>{
   const raw=(max-min)/100,magnitude=10**Math.floor(Math.log10(raw)),unit=raw/magnitude;
   return (unit<1.5?1:unit<3.5?2:unit<7.5?5:10)*magnitude;
 };
+
+// Slider parameters, shared by graphs and diagrams; `names` says which single letters a parameter may be called.
+export function parseParams(raw:unknown,names:RegExp,nameError:string):GraphParam[] {
+  const list=raw===undefined?[]:raw;
+  if(!Array.isArray(list)||list.length>6)throw new Error('At most 6 parameters are allowed');
+  const params=list.map(item=>{
+    const p=record(item,PARAM_KEYS,'parameter');
+    if(typeof p.name!=='string'||!names.test(p.name))throw new Error(nameError);
+    const min=finite(p.min,'parameter range'),max=finite(p.max,'parameter range');
+    if(!(min<max))throw new Error('Invalid graph parameter range');
+    const value=Math.min(max,Math.max(min,finite(p.value,'parameter value')));
+    const step=p.step===undefined?defaultStep(min,max):finite(p.step,'parameter step');
+    if(!(step>0))throw new Error('Invalid graph parameter step');
+    return {name:p.name,value,min,max,step,caption:optionalText(p.caption,120,'parameter caption')};
+  });
+  if(new Set(params.map(p=>p.name)).size!==params.length)throw new Error('Duplicate parameter');
+  return params;
+}
 
 export function paramScope(spec:GraphSpec,values?:Record<string,number>) {
   const scope:Record<string,number>={...CONSTANTS};
@@ -54,19 +72,7 @@ export function parseGraphSpec(json:string):GraphSpec {
     if(typeof e.expr!=='string')throw new Error('Invalid graph expression');
     return {expr:e.expr,label:optionalText(e.label,60,'label')};
   });
-  const rawParams=v.params===undefined?[]:v.params;
-  if(!Array.isArray(rawParams)||rawParams.length>6)throw new Error('A graph allows at most 6 parameters');
-  const params=rawParams.map(item=>{
-    const p=record(item,PARAM_KEYS,'parameter');
-    if(typeof p.name!=='string'||!/^[a-wzA-Z]$/.test(p.name))throw new Error('Parameter names are single letters other than x and y');
-    const min=finite(p.min,'parameter range'),max=finite(p.max,'parameter range');
-    if(!(min<max))throw new Error('Invalid graph parameter range');
-    const value=Math.min(max,Math.max(min,finite(p.value,'parameter value')));
-    const step=p.step===undefined?defaultStep(min,max):finite(p.step,'parameter step');
-    if(!(step>0))throw new Error('Invalid graph parameter step');
-    return {name:p.name,value,min,max,step,caption:optionalText(p.caption,120,'parameter caption')};
-  });
-  if(new Set(params.map(p=>p.name)).size!==params.length)throw new Error('Duplicate graph parameter');
+  const params=parseParams(v.params,/^[a-wzA-Z]$/,'Parameter names are single letters other than x and y');
   const x=range(v.x,'x'),index=(value:unknown,what:string)=>{
     if(value===undefined||value===null)return undefined;
     if(!Number.isInteger(value)||(value as number)<0||(value as number)>=expressions.length)throw new Error(`Invalid graph ${what}`);
