@@ -1,5 +1,6 @@
 import {imageUploadError,MAX_IMAGE_BYTES} from '../uploads/limits';
 import type {TutorImage} from '../tutor/contract';
+import {submissionModes,type SubmissionMode} from './contract';
 export class WorkRequestError extends Error {constructor(message:string,public status=400){super(message);}}
 export async function readLimited(request:Request,limit:number){
  if(Number(request.headers.get('content-length')||0)>limit)throw new WorkRequestError('Request too large.',413);
@@ -13,17 +14,18 @@ export function failure(error:unknown){return Response.json({error:error instanc
 export async function readInterpretationRequest(request:Request){
  assertOrigin(request);const multipart=request.headers.get('content-type')?.startsWith('multipart/form-data');
  const bytes=await readLimited(request,multipart?11*1024*1024:60000);
- let problem:unknown,work:unknown,problemImage:TutorImage|undefined,workImage:TutorImage|undefined;
+ let problem:unknown,work:unknown,mode:unknown,problemImage:TutorImage|undefined,workImage:TutorImage|undefined;
  try{
  if(multipart){
-  const form=await new Request(request.url,{method:'POST',headers:request.headers,body:bytes}).formData();problem=form.get('problem')??'';work=form.get('work')??'';
+  const form=await new Request(request.url,{method:'POST',headers:request.headers,body:bytes}).formData();problem=form.get('problem')??'';work=form.get('work')??'';mode=form.get('mode')??undefined;
   async function image(name:string){const values=form.getAll(name);if(values.length>1)throw new WorkRequestError('Attach at most one photo per field.');const file=values[0];if(file===undefined)return undefined;if(typeof file==='string')throw new WorkRequestError('Invalid photo attachment.');const error=imageUploadError(file);if(error)throw new WorkRequestError(error,file.size>MAX_IMAGE_BYTES?413:400);return {dataUrl:`data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`};}
   problemImage=await image('problem_image');workImage=await image('work_image');
- }else{const value=JSON.parse(new TextDecoder().decode(bytes));problem=value?.problem;work=value?.work??'';}
+ }else{const value=JSON.parse(new TextDecoder().decode(bytes));problem=value?.problem;work=value?.work??'';mode=value?.mode;}
  }catch(error){if(error instanceof WorkRequestError)throw error;throw new WorkRequestError('Invalid submission data.');}
  if(typeof problem!=='string'||problem.length>9000||typeof work!=='string'||work.length>6000)throw new WorkRequestError('Use up to 9,000 characters for your problem and optional work.');
+ if(mode!==undefined&&!submissionModes.includes(mode as SubmissionMode))throw new WorkRequestError('Choose solve or evaluate.');
  if(!problem.trim()&&!problemImage&&!workImage)throw new WorkRequestError('Add the original problem or a photo containing it.');
- return {problem:problem.trim(),work:work.trim(),problemImage,workImage};
+ return {problem:problem.trim(),work:work.trim(),mode:(mode as SubmissionMode|undefined)??'evaluate',problemImage,workImage};
 }
 
 export async function readDisputeRequest(request:Request){

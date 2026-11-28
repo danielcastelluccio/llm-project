@@ -41,8 +41,10 @@ export function validateReview(value:unknown,work:InterpretedWork):Review{
 }
 export const statusLabels:Record<string,string>={correct:'Correct',incorrect:'Incorrect',needs_correction:'Needs correction',incomplete:'Incomplete',missing:'Not provided',equivalent_but_unfinished:'Equivalent, but unfinished',conflicting_answers:'Conflicting answers',unable_to_assess:'Unable to assess',not_applicable:'Not applicable',missing_justification:'Needs justification',dependent_on_error:'Depends on an earlier error',needs_clarification:'Needs clarification'};
 
+export const submissionModes=['solve','evaluate'] as const;
+export type SubmissionMode=typeof submissionModes[number];
 export const evaluationSchema=object({interpretation:interpretationSchema,response:tutorSchema,review:{anyOf:[reviewSchema,{type:'null'}]}});
-export function validateEvaluation(value:unknown){
+export function validateEvaluation(value:unknown,mode?:SubmissionMode){
  const v=record(value);
  const interpretation=validateInterpretation(v.interpretation);
  const response=validateResponse(v.response);
@@ -51,6 +53,8 @@ export function validateEvaluation(value:unknown){
   return {interpretation,response,review:null};
  }
  if(response.kind!=='solution'||!hasContent(response.answer))throw Error('The evaluation must include a complete solution and final answer.');
+ if(mode==='solve'&&(interpretation.steps.length||v.review!==null))throw Error('A solve request must not assess attempted work.');
+ if(mode==='evaluate'&&!interpretation.steps.length)throw Error('No attempted work was found to evaluate. Add your attempt and try again.');
  if(!interpretation.steps.length){
   if(v.review!==null)throw Error('No attempted work was provided to review.');
   if(plainText(interpretation.submitted_answer).trim())throw Error('The submitted answer must also be preserved as an attempted step.');

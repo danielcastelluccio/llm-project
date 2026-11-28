@@ -4,14 +4,22 @@ import { readApiResponse } from '../lib/http';
 import { imageUploadError } from '../lib/uploads/limits';
 import WorkReview from '../components/WorkReview';
 import PracticeScreen from '../components/PracticeScreen';
+import GuideTranscript, { GuideSoFar } from '../components/GuideTranscript';
 import {INITIAL_MASTERY,skillKey,updateMastery,type Mastery} from '../lib/practice/mastery';
 import {plainText} from '../lib/tutor/contract';
-import type {Interpretation,Review} from '../lib/work-check/contract';
+import type {Interpretation,Review,SubmissionMode} from '../lib/work-check/contract';
+import {guideMessage,MAX_HINT_LEVEL,type GuideAction,type GuideEntry,type GuideResponse} from '../lib/guide/contract';
 import { RichContent } from '../components/MathText';
-import { ArrowUp, ArrowUpRight, Check, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, Check, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell, Lightbulb } from 'lucide-react';
 import type { Content, TutorResponse, Turn } from '../lib/tutor/contract';
-type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null };
+type Mode = SubmissionMode | 'guide';
+type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null; guide: GuideEntry[]; guideTurns: Turn[]; hintLevel: number };
 type Result = { response: TutorResponse; interpretation?: Interpretation; review?: Review|null };
+const modes: { id: Mode; label: string; hint: string; action: string }[] = [
+    { id: 'guide', label: 'Guide me through it', hint: 'One step at a time', action: 'Guide me' },
+    { id: 'solve', label: 'Solve it', hint: 'Full explanation', action: 'Solve it' },
+    { id: 'evaluate', label: 'Evaluate my attempt', hint: 'Check my work', action: 'Evaluate my attempt' },
+];
 export default function Home() {
     const [photo, setPhoto] = useState<File|null>(null);
     const [preview, setPreview] = useState('');
@@ -25,37 +33,38 @@ export default function Home() {
     const [threads, setThreads] = useState<Thread[]>([]);
     const fileInputRef = useRef<HTMLInputElement>
         (null);
-    const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [pending, setPending] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
+    const [problem, setProblem] = useState(''), [mode, setMode] = useState<Mode>('solve'), [guide, setGuide] = useState<GuideEntry[]>([]), [guideTurns, setGuideTurns] = useState<Turn[]>([]), [hintLevel, setHintLevel] = useState(0), [guideInput, setGuideInput] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [pending, setPending] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
     // Every problem worked on stays in the sidebar list; the open one is kept in sync as follow-ups arrive.
     useEffect(() => {
-        if (!results.length) return;
-        const title = plainText(results[0].response.formatted_problem) || activeProblem;
-        const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo };
+        const opening = results[0]?.response.formatted_problem ?? guide[0]?.response.formatted_problem;
+        if (!opening) return;
+        const title = plainText(opening) || activeProblem;
+        const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo, guide, guideTurns, hintLevel };
         setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
-    }, [results, turns, activeProblem, activePhoto]);
+    }, [results, turns, activeProblem, activePhoto, guide, guideTurns, hintLevel]);
     function openThread(t: Thread) {
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null);
         const currentId = threadId.current;
         setThreads(prev => prev.map(item => item.id === currentId ? { ...item, problem, draftPhoto: photo } : item));
-        threadId.current = t.id; setProblem(t.problem); setPhoto(t.draftPhoto); setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setQuestion(''); setSession(n => n + 1);
+        threadId.current = t.id; setProblem(t.problem); setPhoto(t.draftPhoto); setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setGuide(t.guide); setGuideTurns(t.guideTurns); setHintLevel(t.hintLevel); setGuideInput(''); setQuestion(''); setSession(n => n + 1);
     }
     function deleteThread(id: number) {
         const remaining = threads.filter(t => t.id !== id);
         setThreads(remaining);
         if (id !== threadId.current) return;
-        requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null); setQuestion(''); setSession(n => n + 1);
+        requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null); setQuestion(''); setGuideInput(''); setSession(n => n + 1);
         if (remaining.length > 0) {
             const next = remaining[0];
-            threadId.current = next.id; setProblem(next.problem); setPhoto(next.draftPhoto); setActiveProblem(next.activeProblem); setActivePhoto(next.photo); setResults(next.results); setTurns(next.turns);
+            threadId.current = next.id; setProblem(next.problem); setPhoto(next.draftPhoto); setActiveProblem(next.activeProblem); setActivePhoto(next.photo); setResults(next.results); setTurns(next.turns); setGuide(next.guide); setGuideTurns(next.guideTurns); setHintLevel(next.hintLevel);
         } else {
-            threadId.current = ++threadCount.current; setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]);
+            threadId.current = ++threadCount.current; setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]); setGuide([]); setGuideTurns([]); setHintLevel(0);
         }
     }
-    async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null) {
+    async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null, nextMode: SubmissionMode = 'solve') {
         if (!history.length) {
-            if (results.length) threadId.current = ++threadCount.current;
-            setResults([]); setTurns([]); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
+            if (results.length || guide.length) threadId.current = ++threadCount.current;
+            setResults([]); setTurns([]); setGuide([]); setGuideTurns([]); setHintLevel(0); setGuideInput(''); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
         }
         const id = ++requestId.current;
         setBusy(true); setError('');
@@ -66,15 +75,63 @@ export default function Home() {
                 const form = new FormData();
                 form.set('problem', nextProblem); form.set('message', message);
                 form.set('history', JSON.stringify(history)); form.set(history.length ? 'image' : 'problem_image', image);
-                if (!history.length) form.set('work', '');
+                if (!history.length) { form.set('work', ''); form.set('mode', nextMode); }
                 options = {method: 'POST', body: form};
             } else {
-                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({problem: nextProblem, work: '', message, history})};
+                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(history.length ? {problem: nextProblem, work: '', message, history} : {problem: nextProblem, work: '', mode: nextMode, message, history})};
             }
             const res = await fetch(history.length ? '/api/tutor' : '/api/work-check', options); const data = await readApiResponse<Result>(res, 'Could not get an explanation.');
             if (id !== requestId.current) return;
             setActiveProblem(!history.length && data.interpretation ? plainText(data.interpretation.problem) || nextProblem : nextProblem); setActivePhoto(image); setResults(prev => history.length ? [...prev, data] : [data]); setTurns([...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }]); setQuestion('');
         } catch (e) { if (id !== requestId.current) return; setError(e instanceof Error ? e.message : 'Could not get an explanation.'); if (history.length) setQuestion(message); } finally { if (id === requestId.current) { setBusy(false); setPending(''); } }
+    }
+    // Guided mode: one request per learner move. The server keeps no state, so the client resends the transcript each time.
+    async function guideStep(action: GuideAction, message: string, startProblem = '', startImage: File|null = null) {
+        const starting = action === 'start';
+        const problemText = starting ? startProblem : activeProblem, image = starting ? startImage : activePhoto, history = starting ? [] : guideTurns;
+        const level = action === 'hint' ? hintLevel + 1 : hintLevel;
+        if (starting) {
+            if (results.length || guide.length) threadId.current = ++threadCount.current;
+            setResults([]); setTurns([]); setGuide([]); setGuideTurns([]); setHintLevel(0); setGuideInput(''); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
+        }
+        const id = ++requestId.current;
+        setBusy(true); setError('');
+        if (action === 'reply') { setPending(message); setGuideInput(''); }
+        try {
+            let options: RequestInit;
+            if (image) {
+                const form = new FormData();
+                form.set('problem', problemText); form.set('action', action); form.set('message', message); form.set('hint_level', String(level)); form.set('history', JSON.stringify(history)); form.set('image', image);
+                options = {method: 'POST', body: form};
+            } else {
+                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({problem: problemText, action, message, hint_level: level, history})};
+            }
+            const res = await fetch('/api/guide', options); const { response } = await readApiResponse<{ response: GuideResponse }>(res, 'Could not get guidance.');
+            if (id !== requestId.current) return;
+            if (starting) { setActiveProblem(problemText); setActivePhoto(image); }
+            setGuide(prev => [...prev, { learner: action === 'reply' ? message : '', action, response }]);
+            setGuideTurns([...history, { role: 'user', content: guideMessage(action, message, level) }, { role: 'assistant', content: JSON.stringify(response) }]);
+            setHintLevel(response.verdict === 'correct' || response.finished ? 0 : level);
+        } catch (e) { if (id !== requestId.current) return; setError(e instanceof Error ? e.message : 'Could not get guidance.'); if (action === 'reply') setGuideInput(message); } finally { if (id === requestId.current) { setBusy(false); setPending(''); } }
+    }
+    // "Finish it": swap the guided questions for the full solution, keeping the guided transcript above it.
+    async function finishIt() {
+        const id = ++requestId.current;
+        setBusy(true); setError('');
+        try {
+            let options: RequestInit;
+            if (activePhoto) {
+                const form = new FormData();
+                form.set('problem', activeProblem); form.set('work', ''); form.set('mode', 'solve'); form.set('problem_image', activePhoto);
+                options = {method: 'POST', body: form};
+            } else {
+                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({problem: activeProblem, work: '', mode: 'solve'})};
+            }
+            const res = await fetch('/api/work-check', options); const data = await readApiResponse<Result>(res, 'Could not get the solution.');
+            if (id !== requestId.current) return;
+            const message = 'Explain this problem with a full solution.';
+            setActiveProblem(data.interpretation ? plainText(data.interpretation.problem) || activeProblem : activeProblem); setResults([data]); setTurns([{ role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }]); setQuestion('');
+        } catch (e) { if (id !== requestId.current) return; setError(e instanceof Error ? e.message : 'Could not get the solution.'); } finally { if (id === requestId.current) setBusy(false); }
     }
     function recordResult(skill: string, level: number, score: number) { const key = skillKey(skill); setMastery(prev => ({ ...prev, [key]: updateMastery(prev[key] ?? INITIAL_MASTERY, level, score) })); }
     function addProblem() {
@@ -84,8 +141,8 @@ export default function Home() {
             const hasCurrent = prev.some(t => t.id === currentId);
             const updated = hasCurrent
                 ? prev.map(t => t.id === currentId ? { ...t, problem, draftPhoto: photo } : t)
-                : (problem.trim() || photo ? [...prev, { id: currentId, title: problem.trim() || 'New problem', problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo }] : prev);
-            return [...updated, { id: nextId, title: 'New problem', problem: '', activeProblem: '', results: [], turns: [], photo: null, draftPhoto: null }];
+                : (problem.trim() || photo ? [...prev, { id: currentId, title: problem.trim() || 'New problem', problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo, guide, guideTurns, hintLevel }] : prev);
+            return [...updated, { id: nextId, title: 'New problem', problem: '', activeProblem: '', results: [], turns: [], photo: null, draftPhoto: null, guide: [], guideTurns: [], hintLevel: 0 }];
         });
     }
 
@@ -97,6 +154,10 @@ export default function Home() {
         if (validationError) { setError(validationError); return; }
         setPhoto(file); setError('');
     }
+    const lastGuide = guide[guide.length - 1]?.response, lastResult = results[results.length - 1]?.response;
+    const guideFinished = lastGuide?.finished === true;
+    const shownProblem = lastResult?.formatted_problem ?? lastGuide?.formatted_problem ?? null;
+    const practiceSource = lastResult ? (lastResult.kind !== 'clarification' ? lastResult.formatted_problem : null) : guideFinished ? lastGuide.formatted_problem : null;
     return (
         <div className="app-shell">
             <header className="topbar">
@@ -168,9 +229,15 @@ export default function Home() {
                                 <span className="number">01</span>
                                 <h2>Your problem</h2>
                             </div>
-                            <p className="help-text">Add a problem and, optionally, your attempted solution in the same box or photo. We’ll explain the solution and check any work you include.</p>
+                            <div className="mode-select" role="radiogroup" aria-label="What would you like to do?">
+                                {modes.map(m => (
+                                    <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} className={mode === m.id ? 'mode active' : 'mode'} disabled={busy} onClick={() => setMode(m.id)}>
+                                        <strong>{m.label}</strong><span>{m.hint}</span>
+                                    </button>
+                                ))}
+                            </div>
 
-                            <form onSubmit={e => { e.preventDefault(); send(problem, 'Explain this problem with a full solution.', [], photo); }}>
+                            <form onSubmit={e => { e.preventDefault(); if (mode === 'guide') { void guideStep('start', '', problem, photo); return; } send(problem, mode === 'evaluate' ? 'Check my attempt and explain the problem.' : 'Explain this problem with a full solution.', [], photo, mode); }}>
                                 {/* Hidden file input supporting mobile camera capture */}
                                 <input
                                     ref={fileInputRef}
@@ -190,7 +257,7 @@ export default function Home() {
                                     disabled={busy || configured !== true}
                                 >
                                     <Camera size={15} />
-                                    <span>{photo ? 'Replace photo' : 'Attach a photo'}</span>
+                                    <span>{photo ? 'Replace photo' : mode === 'evaluate' ? 'Attach a photo of your problem and work' : 'Attach a photo'}</span>
                                 </button>
 
                                 {photo && <div className="photo-attachment">
@@ -198,10 +265,10 @@ export default function Home() {
                                     <div><strong>{photo.name}</strong><span>Ready to send with your question</span></div>
                                     <button type="button" aria-label="Remove attached photo" disabled={busy} onClick={() => setPhoto(null)}><X size={16}/></button>
                                 </div>}
-                                <label htmlFor="problem" className="sr-only">Problem and optional attempted solution</label>
-                                <textarea
+                                <label htmlFor="problem" className="sr-only">{mode === 'evaluate' ? 'Problem and your attempt' : 'Problem'}</label>
+                                <textarea autoComplete="off"
                                     id="problem"
-                                    placeholder={photo ? "Optional: e.g. Explain question 3, or check my working." : "Type your problem here. If you’ve tried solving it, include your steps and answer too."}
+                                    placeholder={mode === 'evaluate' ? (photo ? "Optional: e.g. Check question 3." : "Type your problem, then your steps and answer.") : photo ? "Optional: e.g. Explain question 3." : "Type your problem here."}
                                     maxLength={9000}
                                     value={problem}
                                     onChange={e => setProblem(e.target.value)}
@@ -217,7 +284,7 @@ export default function Home() {
                                     disabled={busy || configured !== true || (!problem.trim() && !photo)}
                                 >
                                     {busy ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}
-                                    {busy ? 'Working through it…' : 'Explain & check'}
+                                    {busy ? 'Working through it…' : modes.find(m => m.id === mode)!.action}
                                     {!busy && <ArrowUpRight size={17} />}
                                 </button>
                             </form>
@@ -236,7 +303,7 @@ export default function Home() {
                                 <span className="panel-tag">YOUR TUTOR</span>
                             </div>
 
-                            {!results.length && !busy && (
+                            {!results.length && !guide.length && !busy && (
                                 <div className="empty-state">
                                     <div className="illustration" aria-hidden="true">
                                         <span className="line l1" />
@@ -254,16 +321,18 @@ export default function Home() {
                                 </div>
                             )}
 
-                            {results.length > 0 && (
-                                <div className="problem-context">
+                            {shownProblem && (
+                                <div className={guide.length > 0 ? 'problem-context pinned' : 'problem-context'}>
                                     <p className="eyebrow">WE’RE WORKING ON</p>
                                     {results[0]?.interpretation && <p className="interpretation-note">Our interpretation of your submission.</p>}
                                     <div className="problem-text">
-                                        <RichContent content={results[results.length - 1].response.formatted_problem} />
+                                        <RichContent content={shownProblem} />
                                     </div>
+                                    {lastGuide && <GuideSoFar steps={lastGuide.established} />}
                                 </div>
                             )}
 
+                            {guide.length > 0 && <GuideTranscript entries={guide} pending={results.length ? '' : pending} />}
                             <div className="responses" aria-live="polite">
                                 {results.map((r, index) => (
                                     <article className="tutor-response" key={index}>
@@ -309,7 +378,7 @@ export default function Home() {
                                         </p>
                                     </article>
                                 ))}
-                                {busy && pending && (
+                                {busy && pending && results.length > 0 && (
                                     <article className="tutor-response">
                                         <div className="learner-question">
                                             <span>You asked</span>
@@ -335,6 +404,29 @@ export default function Home() {
                                 </div>
                             )}
 
+                            {guide.length > 0 && results.length === 0 && (
+                                <div className="followup guide-controls">
+                                    <p className="eyebrow">{guideFinished ? 'YOU GOT IT' : 'YOUR NEXT STEP'}</p>
+                                    {!guideFinished && (
+                                        <form onSubmit={e => { e.preventDefault(); if (guideInput.trim()) void guideStep('reply', guideInput.trim()); }}>
+                                            <label htmlFor="guide-reply" className="sr-only">Your next step</label>
+                                            <input autoComplete="off" id="guide-reply" value={guideInput} onChange={e => setGuideInput(e.target.value)} maxLength={3000} disabled={busy} placeholder="Type your step or answer, or ask a question…" />
+                                            <button aria-label="Send your step" disabled={busy || !guideInput.trim()}><ArrowUp size={19} /></button>
+                                        </form>
+                                    )}
+                                    <div className="guide-actions">
+                                        {!guideFinished && (
+                                            <button className="suggestion" disabled={busy || hintLevel >= MAX_HINT_LEVEL || guide[guide.length - 1].response.kind === 'clarification'} onClick={() => void guideStep('hint', '')} title={hintLevel >= MAX_HINT_LEVEL ? 'You’ve seen the whole step. Try it, or use Finish it.' : undefined}>
+                                                <Lightbulb size={14} /> Give me a hint{hintLevel > 0 ? ` (${hintLevel}/${MAX_HINT_LEVEL})` : ''}
+                                            </button>
+                                        )}
+                                        <button className="suggestion" disabled={busy} onClick={() => void finishIt()}>
+                                            {guideFinished ? 'Show the full solution' : 'Finish it'} <ArrowUpRight size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
                             {results.length > 0 && (
                                 <div className="followup">
                                     <p className="eyebrow">KEEP THE CONVERSATION GOING</p>
@@ -347,7 +439,7 @@ export default function Home() {
                                     </button>
                                     <form onSubmit={e => { e.preventDefault(); send(activeProblem, question, turns, activePhoto); }}>
                                         <label htmlFor="question" className="sr-only">Follow-up question</label>
-                                        <input
+                                        <input autoComplete="off"
                                             id="question"
                                             value={question}
                                             onChange={e => setQuestion(e.target.value)}
@@ -362,10 +454,10 @@ export default function Home() {
                                 </div>
                             )}
 
-                            {results.length > 0 && !busy && results[results.length - 1].response.kind !== 'clarification' && (
+                            {practiceSource && !busy && (
                                 <div className="practice-entry">
                                     <p className="eyebrow">PRACTICE</p>
-                                    <button className="primary-button" onClick={() => setPracticeProblem(results[results.length - 1].response.formatted_problem)}>
+                                    <button className="primary-button" onClick={() => setPracticeProblem(practiceSource)}>
                                         <Dumbbell size={16} /> Practice this concept <ArrowUpRight size={16} />
                                     </button>
                                 </div>
