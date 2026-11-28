@@ -134,7 +134,7 @@ function Diagram({spec}:{spec:DiagramSpec}) {
       return <span key={p.name} className="graph-param">
         <label htmlFor={id}><i>{p.name}</i>{p.caption&&<small>{p.caption}</small>}</label>
         <input id={id} type="range" min={p.min} max={p.max} step={p.step} value={state.values[p.name]} onChange={e=>setParam(p.name,e.currentTarget.valueAsNumber)} aria-label={`${p.name}${p.caption?`: ${p.caption}`:''}`}/>
-        <input type="number" min={p.min} max={p.max} step={p.step} value={+state.values[p.name].toFixed(6)} onChange={e=>setParam(p.name,e.currentTarget.valueAsNumber)} aria-label={`${p.name} value`}/>
+        <input autoComplete="off" type="number" min={p.min} max={p.max} step={p.step} value={+state.values[p.name].toFixed(6)} onChange={e=>setParam(p.name,e.currentTarget.valueAsNumber)} aria-label={`${p.name} value`}/>
       </span>;})}</span>}
     {spec.experiments.length>0&&<span className="graph-experiment"><strong>Things to try</strong><ul>{spec.experiments.map((t,i)=><li key={i}>{t}</li>)}</ul></span>}
   </span>;

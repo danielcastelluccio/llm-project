@@ -140,7 +140,7 @@ function Graph({spec}:{spec:GraphSpec}) {
     </svg>
     <span className="graph-readout" aria-live="off">{hover&&hoverX!==null?`x = ${formatValue(hoverX)}`+hover.map((y,i)=>y===null?'':`, ${labels[i]} = ${formatValue(y)}`).join(''):'Hover to read values · drag to pan · arrow keys pan, + and − zoom'}</span>
     {spec.point&&<span className="graph-point-info">
-      <label>Point x <input type="number" step={(view.x1-view.x0)/100} value={+pointX.toFixed(4)} onChange={e=>Number.isFinite(e.currentTarget.valueAsNumber)&&movePoint(e.currentTarget.valueAsNumber,false)} aria-label="Movable point x value"/></label>
+      <label>Point x <input autoComplete="off" type="number" step={(view.x1-view.x0)/100} value={+pointX.toFixed(4)} onChange={e=>Number.isFinite(e.currentTarget.valueAsNumber)&&movePoint(e.currentTarget.valueAsNumber,false)} aria-label="Movable point x value"/></label>
       <span>{Number.isFinite(pointY)?`(${formatValue(pointX)}, ${formatValue(pointY)})`:'undefined here'}{Number.isFinite(slope)&&`, slope ≈ ${formatValue(slope)}`}{snapTarget&&` — ${snapTarget.kind==='root'?'a root':snapTarget.max?'a local maximum':'a local minimum'}`}</span>
     </span>}
     <span className="graph-toolbar">
@@ -153,7 +153,7 @@ function Graph({spec}:{spec:GraphSpec}) {
       return <span key={p.name} className="graph-param">
         <label htmlFor={id}><i>{p.name}</i>{p.caption&&<small>{p.caption}</small>}</label>
         <input id={id} type="range" min={p.min} max={p.max} step={p.step} value={values[p.name]} onChange={e=>setParam(p.name,e.currentTarget.valueAsNumber)} aria-label={`${p.name}${p.caption?`: ${p.caption}`:''}`}/>
-        <input type="number" min={p.min} max={p.max} step={p.step} value={+values[p.name].toFixed(6)} onChange={e=>setParam(p.name,e.currentTarget.valueAsNumber)} aria-label={`${p.name} value`}/>
+        <input autoComplete="off" type="number" min={p.min} max={p.max} step={p.step} value={+values[p.name].toFixed(6)} onChange={e=>setParam(p.name,e.currentTarget.valueAsNumber)} aria-label={`${p.name} value`}/>
       </span>;})}</span>}
     {shadeSentences.length>0&&<ul className="graph-features graph-shaded">{shadeSentences.map((t,i)=><li key={i}>Shaded: {t}.</li>)}</ul>}
     {features.length>0&&<ul className="graph-features">{features.map((f,i)=><li key={i}>{featureText(f)}</li>)}</ul>}

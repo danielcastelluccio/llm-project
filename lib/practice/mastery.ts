@@ -25,6 +25,8 @@ export function problemScore({hints,wrong,revealed=false}:{hints:number;wrong:nu
  const hintScore=hints===0?1:Math.max(0.4,0.75-0.1*(hints-1));
  return Math.min(hintScore,wrong>0?0.5:1);
 }
+// Reaching the answer with the guide scores like a single hint, less 0.1 for each guide hint used.
+export const guidedScore=(hints:number)=>Math.max(0.4,0.75-0.1*hints);
 // Problems are generated one at a time so each can reflect the latest mastery and weak spots.
 export const batchLevels=(target:number)=>[clamp(target,1,5)];
 export function pickNext(pool:{level:number}[],target:number){

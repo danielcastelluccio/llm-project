@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {POST} from '../app/api/practice/route.ts';
 import {validatePracticeBatch,validatePracticeRequest} from '../lib/practice/contract.ts';
 import {recordWeak,resolveWeak,topWeak} from '../lib/practice/weak.ts';
-import {INITIAL_MASTERY,batchLevels,levelForMastery,masteryLabel,pickNext,problemScore,updateMastery} from '../lib/practice/mastery.ts';
+import {INITIAL_MASTERY,batchLevels,levelForMastery,guidedScore,masteryLabel,pickNext,problemScore,updateMastery} from '../lib/practice/mastery.ts';
 const q=value=>[{type:'text',value:'Solve '},{type:'inline_math',value}];
 const batch=(...values)=>({skill:'Two-step equations',problems:values.map((v,i)=>({variation:'structure '+i,question:q(v)}))});
 const req=body=>new Request('http://localhost/api/practice',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost'},body:JSON.stringify(body)});
@@ -90,4 +90,9 @@ test('weak spots accumulate by recurrence, rank by frequency, and are resolved b
  weak=resolveWeak(weak,['SIGN ERRORS','Dropping a factor']);assert.deepEqual(weak.map(w=>w.label),['forgetting the second derivative']);
  assert.deepEqual(recordWeak([],['','   ']),[]);
  assert.equal(recordWeak([],Array.from({length:12},(_,i)=>'w'+i)).length,8);
+});
+
+test('a guided solve scores below an unaided one, drops with each guide hint and never below the floor',()=>{
+ assert.equal(guidedScore(0),0.75);assert.ok(guidedScore(0)<problemScore({hints:0,wrong:0}));
+ assert.ok(guidedScore(2)<guidedScore(1));assert.equal(guidedScore(10),0.4);
 });

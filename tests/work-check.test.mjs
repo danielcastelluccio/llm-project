@@ -37,7 +37,7 @@ test('a combined submission is interpreted, solved and assessed in exactly one m
 });
 test('problem-only submissions get a full solution with no work assessment in one call',async()=>{
  let calls=0;await mocked(async()=>{calls++;return output({...combined,interpretation:{...raw,steps:[],submitted_answer:[]},review:null});},async()=>{
-  const response=await check(req('',{problem:'Solve 2x+3=11'}));
+  const response=await check(req('',{problem:'Solve 2x+3=11',mode:'solve'}));
   assert.equal(response.status,200);assert.equal(calls,1);const data=await response.json();assert.equal(data.review,null);assert.deepEqual(data.response,explanation);
  });
 });
@@ -87,4 +87,19 @@ test('review weak spots are optional, default to empty, and are bounded',()=>{
  assert.deepEqual(validateReview({...assessment,weak_spots:['sign errors']},work).weak_spots,['sign errors']);
  assert.throws(()=>validateReview({...assessment,weak_spots:[3]},work));
  assert.throws(()=>validateReview({...assessment,weak_spots:Array(6).fill('x')},work));
+});
+
+test('mode is explicit: solve rejects assessed work, evaluate rejects a missing attempt, and unknown modes are refused',async()=>{
+ const noAttempt={...combined,interpretation:{...raw,steps:[],submitted_answer:[]},review:null};
+ assert.throws(()=>validateEvaluation(combined,'solve'));
+ assert.throws(()=>validateEvaluation(noAttempt,'evaluate'));
+ assert.equal(validateEvaluation(noAttempt,'solve').review,null);
+ assert.equal(validateEvaluation(combined,'evaluate').review.overall_status,assessment.overall_status);
+ await mocked(async(_url,options)=>{assert.match(JSON.parse(options.body).instructions,/MODE: solve/);return output(noAttempt);},async()=>{
+  assert.equal((await check(req('',{problem:'Solve 2x+3=11',mode:'solve'}))).status,200);
+ });
+ await mocked(async(_url,options)=>{assert.match(JSON.parse(options.body).instructions,/MODE: evaluate/);return output(combined);},async()=>{
+  assert.equal((await check(req('',{problem:'Solve 2x+3=11',work:'2x=8, x=6',mode:'evaluate'}))).status,200);
+ });
+ assert.equal((await check(req('',{problem:'x',mode:'guess'}))).status,400);
 });

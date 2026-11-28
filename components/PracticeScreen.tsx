@@ -1,21 +1,23 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,ArrowUp,Camera,Scale,X,Eye,Lightbulb,LoaderCircle,Send,SkipForward} from 'lucide-react';
+import {ArrowLeft,ArrowRight,ArrowUp,Camera,Compass,Scale,X,Eye,Lightbulb,LoaderCircle,Send,SkipForward} from 'lucide-react';
 import {RichContent} from './MathText';
 import WorkReview from './WorkReview';
+import GuideTranscript,{GuideSoFar} from './GuideTranscript';
 import {readApiResponse} from '../lib/http';
 import {imageUploadError} from '../lib/uploads/limits';
 import {plainText,type Content,type TutorResponse,type Turn} from '../lib/tutor/contract';
 import {assessmentText,type Interpretation,type Review,type Ruling} from '../lib/work-check/contract';
 import type {PracticeBatch} from '../lib/practice/contract';
-import {INITIAL_MASTERY,LEVELS,MAX_HINTS,batchLevels,levelForMastery,masteryLabel,pickNext,problemScore,skillKey,updateMastery,type Mastery} from '../lib/practice/mastery';
+import {guideMessage,MAX_HINT_LEVEL,type GuideAction,type GuideEntry,type GuideResponse} from '../lib/guide/contract';
+import {INITIAL_MASTERY,LEVELS,MAX_HINTS,batchLevels,levelForMastery,masteryLabel,pickNext,guidedScore,problemScore,skillKey,updateMastery,type Mastery} from '../lib/practice/mastery';
 import {recordWeak,resolveWeak,topWeak,type Weak} from '../lib/practice/weak';
 type Evaluation={response:TutorResponse;interpretation:Interpretation;review:Review|null};
 // basis is the weak-spot signature the problem was generated for; targeted are the weak spots it was built to practice.
 type Item={id:number;level:number;variation:string;basis:string;targeted:string[];question:Content};
 type Qa={question:string;response:TutorResponse};
 const MAX_DISPUTES=2;
-type Run={item:Item;attempt:string;checked:string;photo:File|null;checkedPhoto:File|null;lastWeak:string[];disputes:number;disputing:boolean;reason:string;ruling:Ruling|null;ask:string;asking:string;qa:Qa[];hints:TutorResponse[];wrong:number;feedback:Evaluation|null;solution:Evaluation|null;status:'active'|'solved'|'revealed';score:number|null;busy:boolean;error:string};
+type Run={item:Item;attempt:string;checked:string;photo:File|null;checkedPhoto:File|null;lastWeak:string[];disputes:number;disputing:boolean;reason:string;ruling:Ruling|null;ask:string;asking:string;guide:GuideEntry[];guideTurns:Turn[];guiding:boolean;guideLevel:number;guideHints:number;guideInput:string;guidePending:string;qa:Qa[];hints:TutorResponse[];wrong:number;feedback:Evaluation|null;solution:Evaluation|null;status:'active'|'solved'|'revealed';score:number|null;busy:boolean;error:string};
 type Done={level:number;variation:string;question:Content;status:'solved'|'revealed'|'skipped'|'missed';score:number|null};
 type State={skill:string;startScore:number|null;pool:Item[];current:Run|null;done:Done[];weak:Weak[]};
 const WEAK_TARGETS=3;
@@ -45,7 +47,7 @@ function PhotoPreview({file,disabled,onRemove}:{file:File;disabled:boolean;onRem
         </div>
     );
 }
-const newRun=(item:Item):Run=>({item,attempt:'',checked:'',photo:null,checkedPhoto:null,lastWeak:[],disputes:0,disputing:false,reason:'',ruling:null,ask:'',asking:'',qa:[],hints:[],wrong:0,feedback:null,solution:null,status:'active',score:null,busy:false,error:''});
+const newRun=(item:Item):Run=>({item,attempt:'',checked:'',photo:null,checkedPhoto:null,lastWeak:[],disputes:0,disputing:false,reason:'',ruling:null,ask:'',asking:'',guide:[],guideTurns:[],guiding:false,guideLevel:0,guideHints:0,guideInput:'',guidePending:'',qa:[],hints:[],wrong:0,feedback:null,solution:null,status:'active',score:null,busy:false,error:''});
 function startNext(state:State,target:number):State{
  const usable=state.pool.filter(item=>isFresh(item,state.weak,target));
  const index=pickNext(usable,target);
@@ -96,11 +98,11 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
         void load();
     },[s.pool,s.weak,target,fetching,fetchError,summary,problem,mastery]);
 
-    function finish(status:'solved'|'revealed',score:number,extra:Partial<Run>,wrong?:number) {
+    function finish(status:'solved'|'revealed',score:number,extra:Partial<Run>,wrong?:number,assisted=false) {
         const {skill,current}=latest.current;if(!current)return;
         onResult(skill,current.item.level,score);
         // Giving up records a struggle; a clean solve of a targeted problem counts against its weak spots.
-        const clean=status==='solved'&&(wrong??current.wrong)===0&&current.hints.length<=1;
+        const clean=status==='solved'&&!assisted&&current.guide.length===0&&(wrong??current.wrong)===0&&current.hints.length<=1;
         const struggle=status==='revealed'?[`Could not solve: ${plainText(current.item.question).slice(0,140)}`]:[];
         setS(prev=>{
             if(!prev.current)return prev;
@@ -111,12 +113,14 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
     async function run(action:(current:Run)=>Promise<void>) {
         const current=latest.current.current;if(!current)return;
         patchRun({busy:true,error:''});
-        try {await action(current);} catch(e) {patchRun({busy:false,asking:'',ask:current.ask,error:e instanceof Error?e.message:'Something went wrong. Please try again.'});}
+        try {await action(current);} catch(e) {patchRun({busy:false,asking:'',ask:current.ask,guidePending:'',guideInput:current.guideInput,error:e instanceof Error?e.message:'Something went wrong. Please try again.'});}
     }
+    // Having been guided caps the score; a solve that needed no guide hints scores like one with a single ordinary hint.
+    const capGuided=(current:Run,score:number)=>current.guide.length?Math.min(score,guidedScore(current.guideHints)):score;
     const check=()=>run(async current=>{
-        const data=await postWithPhoto<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:current.attempt},current.photo,'Could not check your work.');
+        const data=await postWithPhoto<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:current.attempt,mode:'evaluate'},current.photo,'Could not check your work.');
         if(!data.review) {patchRun({busy:false,feedback:data});return;}
-        if(data.review.overall_status==='correct') finish('solved',problemScore({hints:current.hints.length,wrong:current.wrong}),{feedback:data,solution:current.solution??data});
+        if(data.review.overall_status==='correct') finish('solved',capGuided(current,problemScore({hints:current.hints.length,wrong:current.wrong})),{feedback:data,solution:current.solution??data},undefined,current.guide.length>0);
         else {
             patchRun({busy:false,feedback:data,checked:current.attempt,checkedPhoto:current.photo,lastWeak:data.review.weak_spots??[],ruling:null,disputing:false,reason:'',wrong:current.wrong+1,solution:current.solution??data});
             setS(prev=>({...prev,weak:recordWeak(prev.weak,data.review?.weak_spots??[])}));
@@ -129,7 +133,7 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
         const data=await postWithPhoto<Evaluation&{ruling:Ruling}>('/api/work-check/dispute',{problem:plainText(current.item.question),work:current.checked,previous:assessmentText(review),reason},current.checkedPhoto,'Could not review your objection.');
         if(data.review?.overall_status==='correct') {
             setS(prev=>({...prev,weak:resolveWeak(prev.weak,current.lastWeak)}));
-            finish('solved',problemScore({hints:current.hints.length,wrong:Math.max(0,current.wrong-1)}),{feedback:data,solution:data,ruling:data.ruling,disputes:current.disputes+1,disputing:false,reason:'',lastWeak:[]},Math.max(0,current.wrong-1));
+            finish('solved',capGuided(current,problemScore({hints:current.hints.length,wrong:Math.max(0,current.wrong-1)})),{feedback:data,solution:data,ruling:data.ruling,disputes:current.disputes+1,disputing:false,reason:'',lastWeak:[]},Math.max(0,current.wrong-1),current.guide.length>0);
             return;
         }
         setS(prev=>({...prev,weak:recordWeak(resolveWeak(prev.weak,current.lastWeak),data.review?.weak_spots??[])}));
@@ -140,8 +144,20 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
         const data=await post<{response:TutorResponse}>('/api/tutor',{problem:plainText(current.item.question),message:'Give me a hint. Do not reveal the final answer or the full solution.',history},'Could not get a hint.');
         patchRun({busy:false,hints:[...current.hints,data.response]});
     });
+    // Guided help: one /api/guide request per move; reaching the answer solves the problem, scored by how many hints it took.
+    const guideStep=(action:GuideAction,message='')=>run(async current=>{
+        const starting=action==='start',level=action==='hint'?current.guideLevel+1:current.guideLevel,history=starting?[]:current.guideTurns;
+        if(action==='reply')patchRun({guidePending:message,guideInput:''});
+        const {response}=await post<{response:GuideResponse}>('/api/guide',{problem:plainText(current.item.question),action,message,hint_level:level,history},'Could not get guidance.');
+        const guideHints=current.guideHints+(action==='hint'?1:0);
+        const change:Partial<Run>={busy:false,guiding:true,guidePending:'',guide:[...current.guide,{learner:action==='reply'?message:'',action,response}],guideTurns:[...history,{role:'user',content:guideMessage(action,message,level)},{role:'assistant',content:JSON.stringify(response)}],guideLevel:response.verdict==='correct'||response.finished?0:level,guideHints};
+        if(!response.finished){patchRun(change);return;}
+        // The full solution is still loaded so the learner can read it and ask questions about it.
+        const solution=current.solution??await post<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:'',mode:'solve'},'Could not load the solution.').catch(()=>null);
+        finish('solved',guidedScore(guideHints),{...change,solution:solution??current.solution},undefined,true);
+    });
     const reveal=()=>run(async current=>{
-        const solution=current.solution??await post<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:''},'Could not load the solution.');
+        const solution=current.solution??await post<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:'',mode:'solve'},'Could not load the solution.');
         finish('revealed',problemScore({hints:current.hints.length,wrong:current.wrong,revealed:true}),{solution});
     });
     // Skipping before any check changes nothing. Moving on after a wrong check counts as a miss and scores 0.
@@ -201,15 +217,18 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                     ):current?(
                         <div className="practice-card">
                             <div className="work-section-heading"><strong>Problem {s.done.length+(finished?0:1)} · Level {current.item.level}: {LEVELS[current.item.level-1].name}</strong><span className={'practice-status practice-'+current.status}>{current.status==='solved'?'Solved':current.status==='revealed'?'Solution revealed':'In progress'}</span></div>
-                            <div className="problem-text"><RichContent content={current.item.question}/></div>
+                            {current.guide.length>0
+                                ?<div className="pinned pinned-problem"><div className="problem-text"><RichContent content={current.item.question}/></div><GuideSoFar steps={current.guide[current.guide.length-1].response.established}/></div>
+                                :<div className="problem-text"><RichContent content={current.item.question}/></div>}
                             {current.hints.map((h,n)=><div className="work-hint" key={n}><h3>Hint {n+1}</h3><RichContent content={h.intro}/></div>)}
+                            {current.guide.length>0&&<GuideTranscript entries={current.guide} pending={current.guidePending}/>}
                             {current.ruling&&<div className="work-hint practice-ruling"><h3>{current.ruling.verdict==='revised'?'Reassessed: the assessment changed':'Reassessed: the original assessment stands'}</h3><RichContent content={current.ruling.explanation}/></div>}
                             {current.feedback?.review&&<WorkReview interpretation={current.feedback.interpretation} review={current.feedback.review}/>}
                             {!finished&&current.feedback?.review&&current.feedback.review.overall_status!=='correct'&&current.disputes<MAX_DISPUTES&&(current.checked.trim()!==''||current.checkedPhoto!==null)&&(
                                 current.disputing?(
                                     <form className="practice-dispute" onSubmit={e=>{e.preventDefault();void dispute();}}>
                                         <label htmlFor="practice-dispute">Why do you think this assessment is wrong?</label>
-                                        <textarea id="practice-dispute" maxLength={2000} value={current.reason} disabled={current.busy} placeholder="e.g. My answer is the same value written differently, or step 2 is valid because…" onChange={e=>patchRun({reason:e.target.value})}/>
+                                        <textarea autoComplete="off" id="practice-dispute" maxLength={2000} value={current.reason} disabled={current.busy} placeholder="e.g. My answer is the same value written differently, or step 2 is valid because…" onChange={e=>patchRun({reason:e.target.value})}/>
                                         <div className="practice-actions">
                                             <button className="primary-button" disabled={current.busy||!current.reason.trim()}>{current.busy?<LoaderCircle className="spin" size={15}/>:<Send size={15}/>} Ask for a reassessment</button>
                                             <button type="button" className="suggestion" disabled={current.busy} onClick={()=>patchRun({disputing:false})}>Cancel</button>
@@ -218,16 +237,32 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                                 ):<button type="button" className="suggestion practice-dispute-open" disabled={current.busy} onClick={()=>patchRun({disputing:true})}><Scale size={14}/> I disagree with this assessment</button>
                             )}
                             {current.feedback&&!current.feedback.review&&<div className="work-hint"><h3>We couldn’t grade that</h3><RichContent content={current.feedback.response.intro}/></div>}
-                            {!finished&&(
+                            {!finished&&current.guiding&&(
+                                <div className="followup guide-controls">
+                                    <form onSubmit={e=>{e.preventDefault();if(current.guideInput.trim())void guideStep('reply',current.guideInput.trim());}}>
+                                        <label htmlFor="practice-guide" className="sr-only">Your next step</label>
+                                        <input autoComplete="off" id="practice-guide" value={current.guideInput} onChange={e=>patchRun({guideInput:e.target.value})} maxLength={3000} disabled={current.busy} placeholder="Type your step or answer, or ask a question…"/>
+                                        <button aria-label="Send your step" disabled={current.busy||!current.guideInput.trim()}>{current.busy?<LoaderCircle className="spin" size={16}/>:<ArrowUp size={18}/>}</button>
+                                    </form>
+                                    <div className="guide-actions">
+                                        <button type="button" className="suggestion" disabled={current.busy||current.guideLevel>=MAX_HINT_LEVEL||current.guide[current.guide.length-1]?.response.kind==='clarification'} onClick={()=>void guideStep('hint')}><Lightbulb size={14}/> Give me a hint{current.guideLevel>0?` (${current.guideLevel}/${MAX_HINT_LEVEL})`:''}</button>
+                                        <button type="button" className="suggestion" disabled={current.busy} onClick={()=>void reveal()}><Eye size={14}/> Finish it</button>
+                                        <button type="button" className="suggestion" disabled={current.busy} onClick={()=>patchRun({guiding:false})}>Work on my own</button>
+                                    </div>
+                                    <p className="practice-hint-text">Reaching the answer with guidance scores a little less than solving it alone. Finish it shows the solution and scores 0.</p>
+                                </div>
+                            )}
+                            {!finished&&!current.guiding&&(
                                 <form onSubmit={e=>{e.preventDefault();void check();}}>
                                     <label htmlFor="practice-attempt" className="sr-only">Your answer or working</label>
-                                    <textarea id="practice-attempt" placeholder={current.photo?'Optional: add notes about your photo…':'Type your answer or working…'} maxLength={6000} value={current.attempt} disabled={current.busy} onChange={e=>patchRun({attempt:e.target.value})}/>
+                                    <textarea autoComplete="off" id="practice-attempt" placeholder={current.photo?'Optional: add notes about your photo…':'Type your answer or working…'} maxLength={6000} value={current.attempt} disabled={current.busy} onChange={e=>patchRun({attempt:e.target.value})}/>
                                     <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="sr-only" onChange={attachPhoto} disabled={current.busy}/>
                                     {current.photo&&<PhotoPreview file={current.photo} disabled={current.busy} onRemove={()=>patchRun({photo:null})}/>}
                                     <div className="practice-actions">
                                         <button className="primary-button" disabled={current.busy||(!current.attempt.trim()&&!current.photo)||(checkedOnce&&unchanged)}>{current.busy?<LoaderCircle className="spin" size={15}/>:<Send size={15}/>} {checkedOnce?'Check again':'Check my answer'}</button>
                                         <button type="button" className="suggestion" disabled={current.busy} onClick={()=>fileInput.current?.click()}><Camera size={14}/> {current.photo?'Replace photo':'Attach a photo'}</button>
                                         <button type="button" className="suggestion" disabled={current.busy||current.hints.length>=MAX_HINTS} onClick={()=>void hint()}><Lightbulb size={14}/> Give me a hint</button>
+                                        <button type="button" className="suggestion" disabled={current.busy} onClick={()=>void(current.guide.length?patchRun({guiding:true}):guideStep('start'))}><Compass size={14}/> {current.guide.length?'Resume the guide':'Guide me'}</button>
                                         <button type="button" className="suggestion" disabled={current.busy} onClick={()=>void reveal()}><Eye size={14}/> Show the solution</button>
                                         {checkedOnce
                                             ?<button type="button" className="suggestion" disabled={current.busy} onClick={()=>leave('missed')}><ArrowRight size={14}/> Next problem</button>
@@ -257,7 +292,7 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                                     {current.qa.length===0&&<button className="suggestion" disabled={current.busy} onClick={()=>void ask('Why does this method work?')}>Why does this method work?</button>}
                                     <form className="practice-ask" onSubmit={e=>{e.preventDefault();void ask();}}>
                                         <label htmlFor="practice-ask" className="sr-only">Ask about this solution</label>
-                                        <input id="practice-ask" value={current.ask} onChange={e=>patchRun({ask:e.target.value})} maxLength={3000} disabled={current.busy} placeholder="Ask about a step you’re unsure of…"/>
+                                        <input autoComplete="off" id="practice-ask" value={current.ask} onChange={e=>patchRun({ask:e.target.value})} maxLength={3000} disabled={current.busy} placeholder="Ask about a step you’re unsure of…"/>
                                         <button aria-label="Send question" disabled={current.busy||!current.ask.trim()}>{current.busy?<LoaderCircle className="spin" size={16}/>:<ArrowUp size={18}/>}</button>
                                     </form>
                                 </div>
