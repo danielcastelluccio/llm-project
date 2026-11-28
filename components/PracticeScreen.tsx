@@ -15,7 +15,7 @@ type Evaluation={response:TutorResponse;interpretation:Interpretation;review:Rev
 type Item={id:number;level:number;variation:string;basis:string;targeted:string[];question:Content};
 type Qa={question:string;response:TutorResponse};
 const MAX_DISPUTES=2;
-type Run={item:Item;attempt:string;checked:string;photo:File|null;checkedPhoto:File|null;lastWeak:string[];disputes:number;disputing:boolean;reason:string;ruling:Ruling|null;ask:string;qa:Qa[];hints:TutorResponse[];wrong:number;feedback:Evaluation|null;solution:Evaluation|null;status:'active'|'solved'|'revealed';score:number|null;busy:boolean;error:string};
+type Run={item:Item;attempt:string;checked:string;photo:File|null;checkedPhoto:File|null;lastWeak:string[];disputes:number;disputing:boolean;reason:string;ruling:Ruling|null;ask:string;asking:string;qa:Qa[];hints:TutorResponse[];wrong:number;feedback:Evaluation|null;solution:Evaluation|null;status:'active'|'solved'|'revealed';score:number|null;busy:boolean;error:string};
 type Done={level:number;variation:string;question:Content;status:'solved'|'revealed'|'skipped'|'missed';score:number|null};
 type State={skill:string;startScore:number|null;pool:Item[];current:Run|null;done:Done[];weak:Weak[]};
 const WEAK_TARGETS=3;
@@ -45,7 +45,7 @@ function PhotoPreview({file,disabled,onRemove}:{file:File;disabled:boolean;onRem
         </div>
     );
 }
-const newRun=(item:Item):Run=>({item,attempt:'',checked:'',photo:null,checkedPhoto:null,lastWeak:[],disputes:0,disputing:false,reason:'',ruling:null,ask:'',qa:[],hints:[],wrong:0,feedback:null,solution:null,status:'active',score:null,busy:false,error:''});
+const newRun=(item:Item):Run=>({item,attempt:'',checked:'',photo:null,checkedPhoto:null,lastWeak:[],disputes:0,disputing:false,reason:'',ruling:null,ask:'',asking:'',qa:[],hints:[],wrong:0,feedback:null,solution:null,status:'active',score:null,busy:false,error:''});
 function startNext(state:State,target:number):State{
  const usable=state.pool.filter(item=>isFresh(item,state.weak,target));
  const index=pickNext(usable,target);
@@ -111,7 +111,7 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
     async function run(action:(current:Run)=>Promise<void>) {
         const current=latest.current.current;if(!current)return;
         patchRun({busy:true,error:''});
-        try {await action(current);} catch(e) {patchRun({busy:false,error:e instanceof Error?e.message:'Something went wrong. Please try again.'});}
+        try {await action(current);} catch(e) {patchRun({busy:false,asking:'',ask:current.ask,error:e instanceof Error?e.message:'Something went wrong. Please try again.'});}
     }
     const check=()=>run(async current=>{
         const data=await postWithPhoto<Evaluation>('/api/work-check',{problem:plainText(current.item.question),work:current.attempt},current.photo,'Could not check your work.');
@@ -156,9 +156,10 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
     const ask=(suggested?:string)=>run(async current=>{
         const message=(suggested??current.ask).trim();
         if(!message||!current.solution) {patchRun({busy:false});return;}
+        patchRun({asking:message,ask:''});
         const history:Turn[]=[{role:'user',content:'Explain this problem with a full solution.'},{role:'assistant',content:JSON.stringify({response:current.solution.response})},...current.qa.flatMap(item=>[{role:'user' as const,content:item.question},{role:'assistant' as const,content:JSON.stringify({response:item.response})}])];
         const data=await post<{response:TutorResponse}>('/api/tutor',{problem:plainText(current.item.question),message,history},'Could not answer that question.');
-        patchRun({busy:false,qa:[...current.qa,{question:message,response:data.response}],ask:''});
+        patchRun({busy:false,asking:'',qa:[...current.qa,{question:message,response:data.response}],ask:''});
     });
     const next=()=>setS(prev=>startNext(prev,target));
     const retry=()=>setFetchError('');
@@ -252,6 +253,7 @@ export default function PracticeScreen({problem:source,mastery,onResult,onExit}:
                                             <TutorBody response={item.response}/>
                                         </article>
                                     ))}
+                                    {current.busy&&current.asking&&<article className="tutor-response"><div className="learner-question"><span>You asked</span><p>{current.asking}</p></div></article>}
                                     {current.qa.length===0&&<button className="suggestion" disabled={current.busy} onClick={()=>void ask('Why does this method work?')}>Why does this method work?</button>}
                                     <form className="practice-ask" onSubmit={e=>{e.preventDefault();void ask();}}>
                                         <label htmlFor="practice-ask" className="sr-only">Ask about this solution</label>

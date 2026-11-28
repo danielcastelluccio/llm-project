@@ -8,8 +8,9 @@ import {INITIAL_MASTERY,skillKey,updateMastery,type Mastery} from '../lib/practi
 import {plainText} from '../lib/tutor/contract';
 import type {Interpretation,Review} from '../lib/work-check/contract';
 import { RichContent } from '../components/MathText';
-import { ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, Check, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
 import type { Content, TutorResponse, Turn } from '../lib/tutor/contract';
+type Thread = { id: number; title: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null };
 type Result = { response: TutorResponse; interpretation?: Interpretation; review?: Review|null };
 export default function Home() {
     const [photo, setPhoto] = useState<File|null>(null);
@@ -20,15 +21,32 @@ export default function Home() {
         const url = URL.createObjectURL(photo); setPreview(url);
         return () => URL.revokeObjectURL(url);
     }, [photo]);
+    const requestId = useRef(0), threadId = useRef(0), threadCount = useRef(0);
+    const [threads, setThreads] = useState<Thread[]>([]);
     const fileInputRef = useRef<HTMLInputElement>
         (null);
-    const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
+    const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [pending, setPending] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
+    // Every problem worked on stays in the sidebar list; the open one is kept in sync as follow-ups arrive.
+    useEffect(() => {
+        if (!results.length) return;
+        const title = plainText(results[0].response.formatted_problem) || activeProblem;
+        const saved: Thread = { id: threadId.current, title, activeProblem, results, turns, photo: activePhoto };
+        setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
+    }, [results, turns, activeProblem, activePhoto]);
+    function openThread(t: Thread) {
+        requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null);
+        threadId.current = t.id; setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setQuestion(''); setSession(n => n + 1);
+    }
     async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null) {
         if (!history.length) {
+            if (results.length) threadId.current = ++threadCount.current;
             setResults([]); setTurns([]); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
         }
-        setBusy(true); setError(''); try {
+        const id = ++requestId.current;
+        setBusy(true); setError('');
+        if (history.length) { setPending(message); setQuestion(''); }
+        try {
             let options: RequestInit;
             if (image) {
                 const form = new FormData();
@@ -40,11 +58,12 @@ export default function Home() {
                 options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({problem: nextProblem, work: '', message, history})};
             }
             const res = await fetch(history.length ? '/api/tutor' : '/api/work-check', options); const data = await readApiResponse<Result>(res, 'Could not get an explanation.');
+            if (id !== requestId.current) return;
             setActiveProblem(!history.length && data.interpretation ? plainText(data.interpretation.problem) || nextProblem : nextProblem); setActivePhoto(image); setResults(prev => history.length ? [...prev, data] : [data]); setTurns([...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }]); setQuestion('');
-        } catch (e) { setError(e instanceof Error ? e.message : 'Could not get an explanation.'); } finally { setBusy(false); }
+        } catch (e) { if (id !== requestId.current) return; setError(e instanceof Error ? e.message : 'Could not get an explanation.'); if (history.length) setQuestion(message); } finally { if (id === requestId.current) { setBusy(false); setPending(''); } }
     }
     function recordResult(skill: string, level: number, score: number) { const key = skillKey(skill); setMastery(prev => ({ ...prev, [key]: updateMastery(prev[key] ?? INITIAL_MASTERY, level, score) })); }
-    function reset() { setPracticeProblem(null); setSession(n => n + 1); setActiveProblem(''); setResults([]); setTurns([]); setQuestion(''); setError(''); setProblem(''); setPhoto(null); setActivePhoto(null); }
+    function reset() { threadId.current = ++threadCount.current; requestId.current++; setBusy(false); setPending(''); setPracticeProblem(null); setSession(n => n + 1); setActiveProblem(''); setResults([]); setTurns([]); setQuestion(''); setError(''); setProblem(''); setPhoto(null); setActivePhoto(null); }
 
     function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
@@ -73,12 +92,20 @@ export default function Home() {
                 <aside className="sidebar">
                     <div>
                         <p className="eyebrow">YOUR WORKSPACE</p>
-                        <button className="nav-item active" onClick={reset} disabled={busy}>
-                            <BookOpen size={18} /> Problem studio <ChevronRight size={15} />
-                        </button>
                         <button className="new-problem" onClick={reset} disabled={busy}>
                             <Plus size={17} /> New problem
                         </button>
+                        {threads.length > 0 && (
+                            <ul className="thread-list" aria-label="Your problems">
+                                {threads.map(t => (
+                                    <li key={t.id}>
+                                        <button className={t.id === threadId.current && results.length > 0 && practiceProblem === null ? 'thread active' : 'thread'} onClick={() => openThread(t)} title={t.title}>
+                                            {t.title}
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
                     </div>
 
                     <div className="sidebar-note">
@@ -255,6 +282,14 @@ export default function Home() {
                                         </p>
                                     </article>
                                 ))}
+                                {busy && pending && (
+                                    <article className="tutor-response">
+                                        <div className="learner-question">
+                                            <span>You asked</span>
+                                            <p>{pending}</p>
+                                        </div>
+                                    </article>
+                                )}
                             </div>
 
                             {busy && (
