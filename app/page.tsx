@@ -10,7 +10,7 @@ import type {Interpretation,Review} from '../lib/work-check/contract';
 import { RichContent } from '../components/MathText';
 import { ArrowUp, ArrowUpRight, Check, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
 import type { Content, TutorResponse, Turn } from '../lib/tutor/contract';
-type Thread = { id: number; title: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null };
+type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null };
 type Result = { response: TutorResponse; interpretation?: Interpretation; review?: Review|null };
 export default function Home() {
     const [photo, setPhoto] = useState<File|null>(null);
@@ -31,12 +31,26 @@ export default function Home() {
     useEffect(() => {
         if (!results.length) return;
         const title = plainText(results[0].response.formatted_problem) || activeProblem;
-        const saved: Thread = { id: threadId.current, title, activeProblem, results, turns, photo: activePhoto };
+        const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo };
         setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
     }, [results, turns, activeProblem, activePhoto]);
     function openThread(t: Thread) {
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null);
-        threadId.current = t.id; setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setQuestion(''); setSession(n => n + 1);
+        const currentId = threadId.current;
+        setThreads(prev => prev.map(item => item.id === currentId ? { ...item, problem, draftPhoto: photo } : item));
+        threadId.current = t.id; setProblem(t.problem); setPhoto(t.draftPhoto); setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setQuestion(''); setSession(n => n + 1);
+    }
+    function deleteThread(id: number) {
+        const remaining = threads.filter(t => t.id !== id);
+        setThreads(remaining);
+        if (id !== threadId.current) return;
+        requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null); setQuestion(''); setSession(n => n + 1);
+        if (remaining.length > 0) {
+            const next = remaining[0];
+            threadId.current = next.id; setProblem(next.problem); setPhoto(next.draftPhoto); setActiveProblem(next.activeProblem); setActivePhoto(next.photo); setResults(next.results); setTurns(next.turns);
+        } else {
+            threadId.current = ++threadCount.current; setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]);
+        }
     }
     async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null) {
         if (!history.length) {
@@ -63,7 +77,17 @@ export default function Home() {
         } catch (e) { if (id !== requestId.current) return; setError(e instanceof Error ? e.message : 'Could not get an explanation.'); if (history.length) setQuestion(message); } finally { if (id === requestId.current) { setBusy(false); setPending(''); } }
     }
     function recordResult(skill: string, level: number, score: number) { const key = skillKey(skill); setMastery(prev => ({ ...prev, [key]: updateMastery(prev[key] ?? INITIAL_MASTERY, level, score) })); }
-    function reset() { threadId.current = ++threadCount.current; requestId.current++; setBusy(false); setPending(''); setPracticeProblem(null); setSession(n => n + 1); setActiveProblem(''); setResults([]); setTurns([]); setQuestion(''); setError(''); setProblem(''); setPhoto(null); setActivePhoto(null); }
+    function addProblem() {
+        const currentId = threadId.current;
+        const nextId = ++threadCount.current;
+        setThreads(prev => {
+            const hasCurrent = prev.some(t => t.id === currentId);
+            const updated = hasCurrent
+                ? prev.map(t => t.id === currentId ? { ...t, problem, draftPhoto: photo } : t)
+                : (problem.trim() || photo ? [...prev, { id: currentId, title: problem.trim() || 'New problem', problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo }] : prev);
+            return [...updated, { id: nextId, title: 'New problem', problem: '', activeProblem: '', results: [], turns: [], photo: null, draftPhoto: null }];
+        });
+    }
 
     function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
@@ -92,15 +116,18 @@ export default function Home() {
                 <aside className="sidebar">
                     <div>
                         <p className="eyebrow">YOUR WORKSPACE</p>
-                        <button className="new-problem" onClick={reset} disabled={busy}>
+                        <button type="button" className="new-problem" onClick={addProblem}>
                             <Plus size={17} /> New problem
                         </button>
                         {threads.length > 0 && (
                             <ul className="thread-list" aria-label="Your problems">
                                 {threads.map(t => (
-                                    <li key={t.id}>
-                                        <button className={t.id === threadId.current && results.length > 0 && practiceProblem === null ? 'thread active' : 'thread'} onClick={() => openThread(t)} title={t.title}>
+                                    <li key={t.id} className={t.id === threadId.current && practiceProblem === null ? 'thread active' : 'thread'}>
+                                        <button type="button" className="thread-open" onClick={() => openThread(t)} title={t.title}>
                                             {t.title}
+                                        </button>
+                                        <button type="button" className="thread-delete" aria-label={`Delete ${t.title}`} onClick={() => deleteThread(t.id)} title="Delete problem">
+                                            <X size={14} />
                                         </button>
                                     </li>
                                 ))}
