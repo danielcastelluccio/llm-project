@@ -9,7 +9,7 @@ import {INITIAL_MASTERY,skillKey,updateMastery,type Mastery} from '../lib/practi
 import {plainText} from '../lib/tutor/contract';
 import type {Interpretation,Review} from '../lib/work-check/contract';
 import { RichContent } from '../components/MathText';
-import { ArrowUp, ArrowUpRight, Check, Copy, Link2, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, Check, Copy, Link2, LoaderCircle, Pencil, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
 import type { Content, TutorResponse, Turn } from '../lib/tutor/contract';
 type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null; photoKey?: string|null; draftPhotoKey?: string|null };
 type RemoteThread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photoKey: string|null; draftPhotoKey: string|null };
@@ -26,6 +26,7 @@ export default function Home() {
     }, [photo]);
     const requestId = useRef(0), threadId = useRef(0), localCount = useRef(0), hydrated = useRef(false), remoteRef = useRef(false);
     const [threads, setThreads] = useState<Thread[]>([]);
+    const [editingId, setEditingId] = useState<number|null>(null), [editingTitle, setEditingTitle] = useState('');
     const [workspaceId, setWorkspaceId] = useState(''), [syncOpen, setSyncOpen] = useState(false), [syncInput, setSyncInput] = useState(''), [syncStatus, setSyncStatus] = useState('');
     const draftPhotoKeyRef = useRef<string|null>(null), activePhotoKeyRef = useRef<string|null>(null);
     const fileInputRef = useRef<HTMLInputElement>
@@ -141,7 +142,8 @@ export default function Home() {
     // Every problem worked on stays in the sidebar list; the open one is kept in sync as follow-ups arrive.
     useEffect(() => {
         if (!results.length) return;
-        const title = plainText(results[0].response.formatted_problem) || activeProblem;
+        const existing = threads.find(t => t.id === threadId.current);
+        const title = existing?.title && existing.title !== 'New problem' ? existing.title : (plainText(results[0].response.formatted_problem) || activeProblem);
         const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo, photoKey: activePhotoKeyRef.current, draftPhotoKey: draftPhotoKeyRef.current };
         setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
     }, [results, turns, activeProblem, activePhoto]);
@@ -151,6 +153,19 @@ export default function Home() {
         setThreads(prev => prev.map(item => item.id === currentId ? { ...item, problem, draftPhoto: photo, draftPhotoKey: draftPhotoKeyRef.current } : item));
         threadId.current = t.id; draftPhotoKeyRef.current = t.draftPhotoKey ?? null; activePhotoKeyRef.current = t.photoKey ?? null;
         setProblem(t.problem); setPhoto(t.draftPhoto); setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setQuestion(''); setSession(n => n + 1);
+    }
+    function renameThread(id: number, rawTitle: string) {
+        const nextTitle = rawTitle.trim().slice(0, 200);
+        setEditingId(null);
+        if (!nextTitle) return;
+        setThreads(prev => prev.map(t => t.id === id ? { ...t, title: nextTitle } : t));
+        if (id > 0 && remoteRef.current) {
+            void fetch(`/api/threads/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title: nextTitle }),
+            });
+        }
     }
     function deleteThread(id: number) {
         const remaining = threads.filter(t => t.id !== id);
@@ -193,7 +208,10 @@ export default function Home() {
             const nextTurns: Turn[] = [...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }];
             if (!history.length) activePhotoKeyRef.current = image === photo ? draftPhotoKeyRef.current : activePhotoKeyRef.current;
             setActiveProblem(nextActiveProblem); setActivePhoto(image); setResults(nextResults); setTurns(nextTurns); setQuestion('');
-            const title = plainText(nextResults[0].response.formatted_problem) || nextActiveProblem || 'New problem';
+            const existing = threads.find(t => t.id === threadId.current);
+            const title = history.length && existing?.title && existing.title !== 'New problem'
+                ? existing.title
+                : (plainText(nextResults[0].response.formatted_problem) || nextActiveProblem || 'New problem');
             void persistThread(threadId.current, { title, problem: nextProblem, activeProblem: nextActiveProblem, results: nextResults, turns: nextTurns, photoKey: activePhotoKeyRef.current, draftPhotoKey: draftPhotoKeyRef.current });
         } catch (e) { if (id !== requestId.current) return; setError(e instanceof Error ? e.message : 'Could not get an explanation.'); if (history.length) setQuestion(message); } finally { if (id === requestId.current) { setBusy(false); setPending(''); } }
     }
@@ -267,9 +285,30 @@ export default function Home() {
                             <ul className="thread-list" aria-label="Your problems">
                                 {threads.map(t => (
                                     <li key={t.id} className={t.id === threadId.current && practiceProblem === null ? 'thread active' : 'thread'}>
-                                        <button type="button" className="thread-open" onClick={() => openThread(t)} title={t.title}>
-                                            {t.title}
-                                        </button>
+                                        {editingId === t.id ? (
+                                            <input
+                                                className="thread-rename-input"
+                                                value={editingTitle}
+                                                onChange={e => setEditingTitle(e.target.value)}
+                                                onBlur={() => renameThread(t.id, editingTitle)}
+                                                onKeyDown={e => {
+                                                    if (e.key === 'Enter') { e.preventDefault(); renameThread(t.id, editingTitle); }
+                                                    else if (e.key === 'Escape') { setEditingId(null); }
+                                                }}
+                                                autoFocus
+                                                maxLength={200}
+                                                aria-label="Rename problem"
+                                            />
+                                        ) : (
+                                            <>
+                                                <button type="button" className="thread-open" onClick={() => openThread(t)} title={t.title}>
+                                                    {t.title}
+                                                </button>
+                                                <button type="button" className="thread-rename" aria-label={`Rename ${t.title}`} onClick={() => { setEditingId(t.id); setEditingTitle(t.title); }} title="Rename problem">
+                                                    <Pencil size={13} />
+                                                </button>
+                                            </>
+                                        )}
                                         <button type="button" className="thread-delete" aria-label={`Delete ${t.title}`} onClick={() => deleteThread(t.id)} title="Delete problem">
                                             <X size={14} />
                                         </button>

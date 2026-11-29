@@ -7,7 +7,7 @@
   },
   "scripts": {
     "install:ci": "node scripts/install-ci.mjs",
-    "predev": "wrangler d1 migrations apply mathtutor --local",
+    "predev": "node -e \"if (!require('fs').existsSync('.wrangler/state/v3/d1')) require('child_process').execSync('npx wrangler d1 migrations apply mathtutor --local', { stdio: 'inherit' })\"",
     "dev": "node --env-file-if-exists=.env.local node_modules/vinext/dist/cli.js dev --host 127.0.0.1 --port 5173",
     "build": "node node_modules/vinext/dist/cli.js build",
     "start": "node --env-file-if-exists=.env.local node_modules/vinext/dist/cli.js start --host 127.0.0.1 --port 5173",
@@ -16,7 +16,7 @@
     "test": "node --import tsx --test tests/*.test.mjs",
     "dev:vinext": "vinext dev --port 3001",
     "build:vinext": "vinext build",
-    "prestart:vinext": "wrangler d1 migrations apply mathtutor --local",
+    "prestart:vinext": "node -e \"if (!require('fs').existsSync('.wrangler/state/v3/d1')) require('child_process').execSync('npx wrangler d1 migrations apply mathtutor --local', { stdio: 'inherit' })\"",
     "start:vinext": "wrangler dev --config dist/server/wrangler.json",
     "deploy:vinext": "vinext-cloudflare deploy --config dist/server/wrangler.json"
   },
