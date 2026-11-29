@@ -1,4 +1,4 @@
-import {imageUploadError,MAX_IMAGE_BYTES} from '../uploads/limits';
+import {fileToDataUrl,imageUploadError,MAX_IMAGE_BYTES} from '../uploads/limits';
 import type {TutorImage} from '../tutor/contract';
 export class WorkRequestError extends Error {constructor(message:string,public status=400){super(message);}}
 export async function readLimited(request:Request,limit:number){
@@ -17,7 +17,7 @@ export async function readInterpretationRequest(request:Request){
  try{
  if(multipart){
   const form=await new Request(request.url,{method:'POST',headers:request.headers,body:bytes}).formData();problem=form.get('problem')??'';work=form.get('work')??'';
-  async function image(name:string){const values=form.getAll(name);if(values.length>1)throw new WorkRequestError('Attach at most one photo per field.');const file=values[0];if(file===undefined)return undefined;if(typeof file==='string')throw new WorkRequestError('Invalid photo attachment.');const error=imageUploadError(file);if(error)throw new WorkRequestError(error,file.size>MAX_IMAGE_BYTES?413:400);return {dataUrl:`data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`};}
+  async function image(name:string){const values=form.getAll(name);if(values.length>1)throw new WorkRequestError('Attach at most one photo per field.');const file=values[0];if(file===undefined)return undefined;if(typeof file==='string')throw new WorkRequestError('Invalid photo attachment.');const error=imageUploadError(file);if(error)throw new WorkRequestError(error,file.size>MAX_IMAGE_BYTES?413:400);return {dataUrl:await fileToDataUrl(file)};}
   problemImage=await image('problem_image');workImage=await image('work_image');
  }else{const value=JSON.parse(new TextDecoder().decode(bytes));problem=value?.problem;work=value?.work??'';}
  }catch(error){if(error instanceof WorkRequestError)throw error;throw new WorkRequestError('Invalid submission data.');}
@@ -40,7 +40,7 @@ export async function readDisputeRequest(request:Request){
    if(file!==undefined){
     if(typeof file==='string')throw new WorkRequestError('Invalid photo attachment.');
     const error=imageUploadError(file);if(error)throw new WorkRequestError(error,file.size>MAX_IMAGE_BYTES?413:400);
-    workImage={dataUrl:`data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`};
+    workImage={dataUrl:await fileToDataUrl(file)};
    }
   }else{body=JSON.parse(new TextDecoder().decode(bytes));if(!body||typeof body!=='object')throw Error();}
  }catch(error){if(error instanceof WorkRequestError)throw error;throw new WorkRequestError('Invalid request data.');}

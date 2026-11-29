@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
 import { readApiResponse } from '../lib/http';
+import { loadSavedThreads, saveStoredThreads } from '../lib/storage/threads';
 import { imageUploadError } from '../lib/uploads/limits';
 import WorkReview from '../components/WorkReview';
 import PracticeScreen from '../components/PracticeScreen';
@@ -8,10 +9,12 @@ import {INITIAL_MASTERY,skillKey,updateMastery,type Mastery} from '../lib/practi
 import {plainText} from '../lib/tutor/contract';
 import type {Interpretation,Review} from '../lib/work-check/contract';
 import { RichContent } from '../components/MathText';
-import { ArrowUp, ArrowUpRight, Check, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, Check, Copy, Link2, LoaderCircle, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell } from 'lucide-react';
 import type { Content, TutorResponse, Turn } from '../lib/tutor/contract';
-type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null };
+type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null; photoKey?: string|null; draftPhotoKey?: string|null };
+type RemoteThread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photoKey: string|null; draftPhotoKey: string|null };
 type Result = { response: TutorResponse; interpretation?: Interpretation; review?: Review|null };
+const STORAGE_KEY = 'math-tutor.threads.v1';
 export default function Home() {
     const [photo, setPhoto] = useState<File|null>(null);
     const [preview, setPreview] = useState('');
@@ -21,40 +24,152 @@ export default function Home() {
         const url = URL.createObjectURL(photo); setPreview(url);
         return () => URL.revokeObjectURL(url);
     }, [photo]);
-    const requestId = useRef(0), threadId = useRef(0), threadCount = useRef(0);
+    const requestId = useRef(0), threadId = useRef(0), localCount = useRef(0), hydrated = useRef(false), remoteRef = useRef(false);
     const [threads, setThreads] = useState<Thread[]>([]);
+    const [workspaceId, setWorkspaceId] = useState(''), [syncOpen, setSyncOpen] = useState(false), [syncInput, setSyncInput] = useState(''), [syncStatus, setSyncStatus] = useState('');
+    const draftPhotoKeyRef = useRef<string|null>(null), activePhotoKeyRef = useRef<string|null>(null);
     const fileInputRef = useRef<HTMLInputElement>
         (null);
     const [problem, setProblem] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [pending, setPending] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
+    async function fetchRemoteImage(key: string|null|undefined): Promise<File|null> {
+        if (!key) return null;
+        try {
+            const res = await fetch(`/api/uploads/${key}`);
+            if (!res.ok) return null;
+            const blob = await res.blob();
+            const name = res.headers.get('X-Image-Filename') || 'photo.jpg';
+            return new File([blob], name, { type: blob.type || 'image/jpeg' });
+        } catch { return null; }
+    }
+    async function loadRemoteThreads(): Promise<boolean> {
+        try {
+            const res = await fetch('/api/threads');
+            const data = await res.json().catch(() => ({})) as { workspaceId?: string; threads?: RemoteThread[]; persistenceAvailable?: boolean; error?: string };
+            if (data.workspaceId) setWorkspaceId(data.workspaceId);
+            else {
+                const ws = await fetch('/api/workspace').then(r => r.json()).catch(() => ({})) as { workspaceId?: string };
+                if (ws.workspaceId) setWorkspaceId(ws.workspaceId);
+            }
+            if (!res.ok) {
+                if (data.error) setError(`Cloud sync unavailable: ${data.error}`);
+                return false;
+            }
+            if (!data.persistenceAvailable || !Array.isArray(data.threads)) return false;
+            remoteRef.current = true;
+            const restored: Thread[] = await Promise.all(data.threads.map(async t => ({
+                id: t.id, title: t.title, problem: t.problem, activeProblem: t.activeProblem, results: t.results, turns: t.turns,
+                photoKey: t.photoKey, draftPhotoKey: t.draftPhotoKey,
+                photo: await fetchRemoteImage(t.photoKey), draftPhoto: await fetchRemoteImage(t.draftPhotoKey),
+            })));
+            setThreads(restored);
+            if (restored.length > 0) {
+                const active = restored[0];
+                threadId.current = active.id; draftPhotoKeyRef.current = active.draftPhotoKey ?? null; activePhotoKeyRef.current = active.photoKey ?? null;
+                setProblem(active.problem); setPhoto(active.draftPhoto); setActiveProblem(active.activeProblem); setActivePhoto(active.photo); setResults(active.results); setTurns(active.turns);
+            } else {
+                threadId.current = -(++localCount.current); draftPhotoKeyRef.current = null; activePhotoKeyRef.current = null;
+                setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]);
+            }
+            setSession(n => n + 1);
+            return true;
+        } catch { return false; }
+    }
+    async function persistThread(targetId: number, payload: { title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photoKey: string|null; draftPhotoKey: string|null }) {
+        if (!remoteRef.current) return;
+        try {
+            if (targetId > 0) {
+                await fetch(`/api/threads/${targetId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                return;
+            }
+            const res = await fetch('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            if (!res.ok) return;
+            const data = await res.json() as { thread?: { id: number } };
+            const createdId = data.thread?.id;
+            if (!createdId) return;
+            if (threadId.current === targetId) threadId.current = createdId;
+            setThreads(prev => {
+                const exists = prev.some(t => t.id === targetId);
+                if (!exists) return [...prev, { id: createdId, ...payload, photo: activePhoto, draftPhoto: photo }];
+                return prev.map(t => t.id === targetId ? { ...t, id: createdId } : t);
+            });
+        } catch { /* keep local copy on transient network error */ }
+    }
+    function syncDraftToServer(nextProblem = problem, nextDraftKey = draftPhotoKeyRef.current) {
+        const currentId = threadId.current;
+        if (!remoteRef.current) return;
+        if (currentId <= 0 && !nextProblem.trim() && !nextDraftKey) return;
+        const current = threads.find(t => t.id === currentId);
+        const title = current?.results.length ? current.title : (nextProblem.trim().slice(0, 80) || 'New problem');
+        void persistThread(currentId, {
+            title, problem: nextProblem, activeProblem: current?.activeProblem ?? activeProblem,
+            results: current?.results ?? results, turns: current?.turns ?? turns,
+            photoKey: activePhotoKeyRef.current, draftPhotoKey: nextDraftKey,
+        });
+    }
+    useEffect(() => {
+        let cancelled = false;
+        async function init() {
+            const loadedRemote = await loadRemoteThreads();
+            if (cancelled) return;
+            if (!loadedRemote) {
+                const parsed = await loadSavedThreads<Thread>(STORAGE_KEY);
+                if (cancelled) return;
+                if (parsed && Array.isArray(parsed.threads)) {
+                    const asFile = (value: unknown) => (typeof File !== 'undefined' && value instanceof File ? value : null);
+                    const restored: Thread[] = parsed.threads
+                        .filter((t): t is Thread => !!t && typeof t === 'object' && typeof (t as Thread).id === 'number' && typeof (t as Thread).title === 'string' && Array.isArray((t as Thread).results) && Array.isArray((t as Thread).turns))
+                        .map(t => ({ ...t, problem: typeof t.problem === 'string' ? t.problem : '', activeProblem: typeof t.activeProblem === 'string' ? t.activeProblem : '', photo: asFile(t.photo), draftPhoto: asFile(t.draftPhoto) }));
+                    localCount.current = restored.reduce((max, t) => Math.max(max, Math.abs(t.id)), 0);
+                    if (restored.length > 0) {
+                        setThreads(restored);
+                        const active = restored.find(t => t.id === parsed.activeId) ?? restored[0];
+                        threadId.current = active.id; setProblem(active.problem); setPhoto(active.draftPhoto); setActiveProblem(active.activeProblem); setActivePhoto(active.photo); setResults(active.results); setTurns(active.turns);
+                    }
+                }
+            }
+            hydrated.current = true;
+        }
+        void init();
+        return () => { cancelled = true; };
+    }, []);
+    useEffect(() => {
+        if (!hydrated.current) return;
+        const snapshot = threads.map(t => (t.id === threadId.current ? { ...t, problem, draftPhoto: photo } : t));
+        void saveStoredThreads({ activeId: threadId.current, threads: snapshot }, STORAGE_KEY);
+    }, [threads, problem, photo]);
     // Every problem worked on stays in the sidebar list; the open one is kept in sync as follow-ups arrive.
     useEffect(() => {
         if (!results.length) return;
         const title = plainText(results[0].response.formatted_problem) || activeProblem;
-        const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo };
+        const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo, photoKey: activePhotoKeyRef.current, draftPhotoKey: draftPhotoKeyRef.current };
         setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
     }, [results, turns, activeProblem, activePhoto]);
     function openThread(t: Thread) {
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null);
         const currentId = threadId.current;
-        setThreads(prev => prev.map(item => item.id === currentId ? { ...item, problem, draftPhoto: photo } : item));
-        threadId.current = t.id; setProblem(t.problem); setPhoto(t.draftPhoto); setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setQuestion(''); setSession(n => n + 1);
+        setThreads(prev => prev.map(item => item.id === currentId ? { ...item, problem, draftPhoto: photo, draftPhotoKey: draftPhotoKeyRef.current } : item));
+        threadId.current = t.id; draftPhotoKeyRef.current = t.draftPhotoKey ?? null; activePhotoKeyRef.current = t.photoKey ?? null;
+        setProblem(t.problem); setPhoto(t.draftPhoto); setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setQuestion(''); setSession(n => n + 1);
     }
     function deleteThread(id: number) {
         const remaining = threads.filter(t => t.id !== id);
         setThreads(remaining);
+        if (id > 0 && remoteRef.current) void fetch(`/api/threads/${id}`, { method: 'DELETE' });
         if (id !== threadId.current) return;
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null); setQuestion(''); setSession(n => n + 1);
         if (remaining.length > 0) {
             const next = remaining[0];
-            threadId.current = next.id; setProblem(next.problem); setPhoto(next.draftPhoto); setActiveProblem(next.activeProblem); setActivePhoto(next.photo); setResults(next.results); setTurns(next.turns);
+            threadId.current = next.id; draftPhotoKeyRef.current = next.draftPhotoKey ?? null; activePhotoKeyRef.current = next.photoKey ?? null;
+            setProblem(next.problem); setPhoto(next.draftPhoto); setActiveProblem(next.activeProblem); setActivePhoto(next.photo); setResults(next.results); setTurns(next.turns);
         } else {
-            threadId.current = ++threadCount.current; setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]);
+            threadId.current = -(++localCount.current); draftPhotoKeyRef.current = null; activePhotoKeyRef.current = null;
+            setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]);
         }
     }
     async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null) {
         if (!history.length) {
-            if (results.length) threadId.current = ++threadCount.current;
+            if (results.length) threadId.current = -(++localCount.current);
             setResults([]); setTurns([]); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
         }
         const id = ++requestId.current;
@@ -73,29 +188,58 @@ export default function Home() {
             }
             const res = await fetch(history.length ? '/api/tutor' : '/api/work-check', options); const data = await readApiResponse<Result>(res, 'Could not get an explanation.');
             if (id !== requestId.current) return;
-            setActiveProblem(!history.length && data.interpretation ? plainText(data.interpretation.problem) || nextProblem : nextProblem); setActivePhoto(image); setResults(prev => history.length ? [...prev, data] : [data]); setTurns([...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }]); setQuestion('');
+            const nextActiveProblem = !history.length && data.interpretation ? plainText(data.interpretation.problem) || nextProblem : nextProblem;
+            const nextResults = history.length ? [...results, data] : [data];
+            const nextTurns: Turn[] = [...history, { role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }];
+            if (!history.length) activePhotoKeyRef.current = image === photo ? draftPhotoKeyRef.current : activePhotoKeyRef.current;
+            setActiveProblem(nextActiveProblem); setActivePhoto(image); setResults(nextResults); setTurns(nextTurns); setQuestion('');
+            const title = plainText(nextResults[0].response.formatted_problem) || nextActiveProblem || 'New problem';
+            void persistThread(threadId.current, { title, problem: nextProblem, activeProblem: nextActiveProblem, results: nextResults, turns: nextTurns, photoKey: activePhotoKeyRef.current, draftPhotoKey: draftPhotoKeyRef.current });
         } catch (e) { if (id !== requestId.current) return; setError(e instanceof Error ? e.message : 'Could not get an explanation.'); if (history.length) setQuestion(message); } finally { if (id === requestId.current) { setBusy(false); setPending(''); } }
     }
     function recordResult(skill: string, level: number, score: number) { const key = skillKey(skill); setMastery(prev => ({ ...prev, [key]: updateMastery(prev[key] ?? INITIAL_MASTERY, level, score) })); }
     function addProblem() {
         const currentId = threadId.current;
-        const nextId = ++threadCount.current;
+        const nextId = -(++localCount.current);
         setThreads(prev => {
             const hasCurrent = prev.some(t => t.id === currentId);
             const updated = hasCurrent
-                ? prev.map(t => t.id === currentId ? { ...t, problem, draftPhoto: photo } : t)
-                : (problem.trim() || photo ? [...prev, { id: currentId, title: problem.trim() || 'New problem', problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo }] : prev);
-            return [...updated, { id: nextId, title: 'New problem', problem: '', activeProblem: '', results: [], turns: [], photo: null, draftPhoto: null }];
+                ? prev.map(t => t.id === currentId ? { ...t, problem, draftPhoto: photo, draftPhotoKey: draftPhotoKeyRef.current } : t)
+                : (problem.trim() || photo ? [...prev, { id: currentId, title: problem.trim() || 'New problem', problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo, photoKey: activePhotoKeyRef.current, draftPhotoKey: draftPhotoKeyRef.current }] : prev);
+            return [...updated, { id: nextId, title: 'New problem', problem: '', activeProblem: '', results: [], turns: [], photo: null, draftPhoto: null, photoKey: null, draftPhotoKey: null }];
         });
     }
 
-    function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
         e.target.value = '';
         if (!file) return;
         const validationError = imageUploadError(file);
         if (validationError) { setError(validationError); return; }
         setPhoto(file); setError('');
+        if (!remoteRef.current) return;
+        try {
+            const form = new FormData();
+            form.set('file', file);
+            const res = await fetch('/api/uploads', { method: 'POST', body: form });
+            if (!res.ok) return;
+            const uploaded = await res.json() as { key?: string };
+            if (uploaded.key) {
+                draftPhotoKeyRef.current = uploaded.key;
+                syncDraftToServer(problem, uploaded.key);
+            }
+        } catch { /* keep local File attachment if upload fails */ }
+    }
+    async function linkWorkspace(e: React.FormEvent) {
+        e.preventDefault();
+        setSyncStatus('');
+        try {
+            const res = await fetch('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaceId: syncInput }) });
+            const data = await res.json() as { workspaceId?: string; error?: string };
+            if (!res.ok) { setSyncStatus(data.error || 'Could not link workspace.'); return; }
+            setSyncInput(''); setSyncStatus('Linked!');
+            await loadRemoteThreads();
+        } catch { setSyncStatus('Could not link workspace.'); }
     }
     return (
         <div className="app-shell">
@@ -140,6 +284,29 @@ export default function Home() {
                         <h3>Understand the why.</h3>
                         <p>Work through the steps. Ask a question. Make the method your own.</p>
                     </div>
+
+                    {workspaceId && (
+                        <div className="workspace-sync">
+                            <button type="button" className="sync-toggle" onClick={() => { setSyncOpen(o => !o); setSyncStatus(''); }}>
+                                <Link2 size={13} /> Sync devices
+                            </button>
+                            {syncOpen && (
+                                <div className="sync-panel">
+                                    <div className="sync-code-row">
+                                        <code title={workspaceId}>{workspaceId}</code>
+                                        <button type="button" aria-label="Copy sync code" onClick={() => { void navigator.clipboard?.writeText(workspaceId); setSyncStatus('Copied!'); }}>
+                                            <Copy size={12} />
+                                        </button>
+                                    </div>
+                                    <form onSubmit={linkWorkspace}>
+                                        <input value={syncInput} onChange={e => setSyncInput(e.target.value)} placeholder="Paste sync code…" aria-label="Sync code" />
+                                        <button type="submit" disabled={!syncInput.trim()}>Link</button>
+                                    </form>
+                                    {syncStatus && <span className="sync-status">{syncStatus}</span>}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     <div className="scope-note">
                         First milestone<br />
@@ -196,7 +363,7 @@ export default function Home() {
                                 {photo && <div className="photo-attachment">
                                     {preview && <img src={preview} alt="Attached math problem" />}
                                     <div><strong>{photo.name}</strong><span>Ready to send with your question</span></div>
-                                    <button type="button" aria-label="Remove attached photo" disabled={busy} onClick={() => setPhoto(null)}><X size={16}/></button>
+                                    <button type="button" aria-label="Remove attached photo" disabled={busy} onClick={() => { setPhoto(null); draftPhotoKeyRef.current = null; if (threadId.current > 0) syncDraftToServer(problem, null); }}><X size={16}/></button>
                                 </div>}
                                 <label htmlFor="problem" className="sr-only">Problem and optional attempted solution</label>
                                 <textarea
@@ -205,6 +372,7 @@ export default function Home() {
                                     maxLength={9000}
                                     value={problem}
                                     onChange={e => setProblem(e.target.value)}
+                                    onBlur={() => syncDraftToServer()}
                                     disabled={busy}
                                 />
                                 <div className="input-caption">

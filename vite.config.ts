@@ -1,8 +1,16 @@
 import vinext from 'vinext';
-import {defineConfig} from 'vite';
+import { defineConfig } from 'vite';
+import { cloudflare } from '@cloudflare/vite-plugin';
 
-// Local Node server: secrets are loaded by the dev/start scripts, server-side only.
 export default defineConfig({
-  plugins: [vinext()],
-  server: {host: '127.0.0.1', port: 5173, strictPort: true},
+  plugins: [
+    vinext(),
+    cloudflare({
+      viteEnvironment: {
+        name: 'rsc',
+        childEnvironments: ['ssr'],
+      },
+    }),
+  ],
+  server: { host: '127.0.0.1', port: 5173, strictPort: true },
 });
