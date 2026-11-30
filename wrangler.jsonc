@@ -3,7 +3,21 @@
   "name": "math-tutor",
   "compatibility_date": "2026-01-01",
   "compatibility_flags": ["nodejs_compat"],
-  "main": "vinext/server/app-router-entry",
+  "main": "worker.ts",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WORKSPACE_SYNC",
+        "class_name": "WorkspaceSync"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["WorkspaceSync"]
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
