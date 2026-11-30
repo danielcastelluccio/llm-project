@@ -1,4 +1,4 @@
-import { getBucket } from '../../../lib/db';
+import { getBucket } from '../../../db';
 import { imageUploadError, MAX_IMAGE_BYTES } from '../../../lib/uploads/limits';
 import { checkSameOrigin, getWorkspaceId, setWorkspaceCookie } from '../../../lib/workspace/session';
 

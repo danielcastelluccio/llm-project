@@ -10,7 +10,7 @@
       "binding": "DB",
       "database_name": "mathtutor",
       "database_id": "<your-d1-database-id>",
-      "migrations_dir": "migrations"
+      "migrations_dir": "drizzle"
     }
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "mathtutor" }]

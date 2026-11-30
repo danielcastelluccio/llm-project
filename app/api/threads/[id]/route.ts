@@ -1,4 +1,7 @@
-import { getBucket, getDb, serializeThread, threadFields, type ThreadRow } from '../../../../lib/db';
+import { and, eq } from 'drizzle-orm';
+import { getBucket, getDb } from '../../../../db';
+import { threads } from '../../../../db/schema';
+import { serializeThread, threadFields } from '../../../../lib/threads';
 import { checkSameOrigin, getWorkspaceId, setWorkspaceCookie } from '../../../../lib/workspace/session';
 
 type Context = { params: Promise<{ id: string }> };
@@ -23,11 +26,11 @@ export async function PATCH(request: Request, context: Context) {
   try { body = await request.json(); } catch { return Response.json({ error: 'Invalid request data.' }, { status: 400 }); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ error: 'Invalid thread data.' }, { status: 400 });
 
-  const fields = { ...threadFields(body as Record<string, unknown>), updated_at: new Date().toISOString() };
-  const row = await (await getDb())
-    .prepare(`UPDATE threads SET ${Object.keys(fields).map(c => `${c} = ?`).join(', ')} WHERE id = ? AND user_id = ? RETURNING *`)
-    .bind(...Object.values(fields), ctx.id, ctx.workspaceId)
-    .first<ThreadRow>();
+  const [row] = await (await getDb())
+    .update(threads)
+    .set({ ...threadFields(body as Record<string, unknown>), updatedAt: new Date().toISOString() })
+    .where(and(eq(threads.id, ctx.id), eq(threads.userId, ctx.workspaceId)))
+    .returning();
   if (!row) return Response.json({ error: 'Thread not found.' }, { status: 404, headers: ctx.headers });
   return Response.json({ thread: serializeThread(row) }, { headers: ctx.headers });
 }
@@ -36,9 +39,9 @@ export async function DELETE(request: Request, context: Context) {
   const ctx = await open(request, context);
   if (ctx.error) return ctx.error;
 
-  const row = await (await getDb()).prepare('DELETE FROM threads WHERE id = ? AND user_id = ? RETURNING *').bind(ctx.id, ctx.workspaceId).first<ThreadRow>();
+  const [row] = await (await getDb()).delete(threads).where(and(eq(threads.id, ctx.id), eq(threads.userId, ctx.workspaceId))).returning();
   if (!row) return Response.json({ error: 'Thread not found.' }, { status: 404, headers: ctx.headers });
-  const keys = [row.photo_key, row.draft_photo_key].filter((k): k is string => Boolean(k));
+  const keys = [row.photoKey, row.draftPhotoKey].filter((k): k is string => Boolean(k));
   if (keys.length) await (await getBucket()).delete(keys);
   return Response.json({ ok: true }, { headers: ctx.headers });
 }

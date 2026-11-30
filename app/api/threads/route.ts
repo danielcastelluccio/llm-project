@@ -1,4 +1,7 @@
-import { getDb, serializeThread, threadFields, type ThreadRow } from '../../../lib/db';
+import { asc, eq } from 'drizzle-orm';
+import { getDb } from '../../../db';
+import { threads } from '../../../db/schema';
+import { serializeThread, threadFields } from '../../../lib/threads';
 import { checkSameOrigin, getWorkspaceId, setWorkspaceCookie } from '../../../lib/workspace/session';
 
 export async function GET(request: Request) {
@@ -6,8 +9,8 @@ export async function GET(request: Request) {
   const headers = new Headers({ 'Cache-Control': 'no-store' });
   if (isNew) await setWorkspaceCookie(headers, workspaceId, request);
   try {
-    const { results } = await (await getDb()).prepare('SELECT * FROM threads WHERE user_id = ? ORDER BY id').bind(workspaceId).all<ThreadRow>();
-    return Response.json({ workspaceId, threads: results.map(serializeThread), persistenceAvailable: true }, { headers });
+    const rows = await (await getDb()).select().from(threads).where(eq(threads.userId, workspaceId)).orderBy(asc(threads.id));
+    return Response.json({ workspaceId, threads: rows.map(serializeThread), persistenceAvailable: true }, { headers });
   } catch (e) {
     return Response.json(
       { workspaceId, threads: [], persistenceAvailable: false, error: e instanceof Error ? e.message : 'Database query failed.' },
@@ -28,11 +31,6 @@ export async function POST(request: Request) {
   try { body = await request.json(); } catch { return Response.json({ error: 'Invalid request data.' }, { status: 400 }); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ error: 'Invalid thread data.' }, { status: 400 });
 
-  const fields = { user_id: workspaceId, ...threadFields(body as Record<string, unknown>) };
-  const columns = Object.keys(fields);
-  const row = await (await getDb())
-    .prepare(`INSERT INTO threads (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')}) RETURNING *`)
-    .bind(...Object.values(fields))
-    .first<ThreadRow>();
-  return Response.json({ thread: serializeThread(row!) }, { status: 201, headers });
+  const [created] = await (await getDb()).insert(threads).values({ ...threadFields(body as Record<string, unknown>), userId: workspaceId }).returning();
+  return Response.json({ thread: serializeThread(created) }, { status: 201, headers });
 }

@@ -1,4 +1,5 @@
 import { getEnvVar } from '../env';
+import { isSameOrigin } from '../origin';
 
 const COOKIE_NAME = 'mt_workspace';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -73,9 +74,5 @@ export async function setWorkspaceCookie(headers: Headers, workspaceId: string, 
 }
 
 export function checkSameOrigin(request: Request): Response | null {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== new URL(request.url).origin) {
-    return Response.json({ error: 'Invalid request origin.' }, { status: 403 });
-  }
-  return null;
+  return isSameOrigin(request) ? null : Response.json({ error: 'Invalid request origin.' }, { status: 403 });
 }

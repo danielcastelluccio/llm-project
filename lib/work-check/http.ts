@@ -1,3 +1,4 @@
+import { isSameOrigin } from '../origin';
 import { fileToDataUrl, imageUploadError, MAX_IMAGE_BYTES } from '../uploads/limits';
 import type { TutorImage } from '../tutor/contract';
 import { submissionModes, type SubmissionMode } from './contract';
@@ -40,10 +41,7 @@ export async function readLimited(request: Request, limit: number) {
 }
 
 export function assertOrigin(request: Request) {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== new URL(request.url).origin) {
-    throw new WorkRequestError('Invalid request origin.', 403);
-  }
+  if (!isSameOrigin(request)) throw new WorkRequestError('Invalid request origin.', 403);
 }
 
 export function failure(error: unknown) {

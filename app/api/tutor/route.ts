@@ -1,11 +1,11 @@
+import {isSameOrigin} from '../../../lib/origin';
 import {validateRequest,type TutorImage} from '../../../lib/tutor/contract';
 import {requestTutor} from '../../../lib/tutor/provider';
 import {fileToDataUrl,imageUploadError,MAX_IMAGE_BYTES} from '../../../lib/uploads/limits';
 const MAX_MULTIPART_BYTES=6*1024*1024;
 export async function POST(request:Request) {
   try {
-    const origin=request.headers.get('origin');
-    if(origin&&origin!==new URL(request.url).origin)return Response.json({error:'Invalid request origin.'},{status:403});
+    if(!isSameOrigin(request))return Response.json({error:'Invalid request origin.'},{status:403});
     const multipart=request.headers.get('content-type')?.startsWith('multipart/form-data');
     const limit=multipart?MAX_MULTIPART_BYTES:40000;
     if(Number(request.headers.get('content-length')||0)>limit)return Response.json({error:'Request too large.'},{status:413});
