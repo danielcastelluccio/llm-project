@@ -1,1 +1,6 @@
-export function GET(){return Response.json({liveConfigured:Boolean(process.env.OPENAI_API_KEY)},{headers:{'Cache-Control':'no-store'}});}
+import { getEnvVar } from '../../../lib/env';
+
+export async function GET() {
+  const key = await getEnvVar('OPENAI_API_KEY');
+  return Response.json({ liveConfigured: Boolean(key) }, { headers: { 'Cache-Control': 'no-store' } });
+}

@@ -1,6 +1,6 @@
 import {validateRequest,type TutorImage} from '../../../lib/tutor/contract';
 import {requestTutor} from '../../../lib/tutor/provider';
-import {imageUploadError,MAX_IMAGE_BYTES} from '../../../lib/uploads/limits';
+import {fileToDataUrl,imageUploadError,MAX_IMAGE_BYTES} from '../../../lib/uploads/limits';
 const MAX_MULTIPART_BYTES=6*1024*1024;
 export async function POST(request:Request) {
   try {
@@ -20,7 +20,7 @@ export async function POST(request:Request) {
           if(typeof file==='string')return Response.json({error:'Invalid photo attachment.'},{status:400});
           const error=imageUploadError(file);
           if(error)return Response.json({error},{status:file.size>MAX_IMAGE_BYTES?413:400});
-          image={dataUrl:`data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`};
+          image={dataUrl:await fileToDataUrl(file)};
         }
         input=validateRequest({problem:form.get('problem')??'',message:form.get('message'),history:JSON.parse(String(form.get('history')??'[]'))},Boolean(image));
       } else {
