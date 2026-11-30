@@ -449,7 +449,7 @@ export default function Home() {
                                             />
                                         ) : (
                                             <>
-                                                <button type="button" className="thread-open" onClick={() => openThread(t)} title={t.title}>
+                                                <button type="button" className="thread-open" onClick={() => { openThread(t); setPracticeProblem(null); }} title={t.title}>
                                                     {t.title}
                                                 </button>
                                                 <button type="button" className="thread-rename" aria-label={`Rename ${t.title}`} onClick={() => { setEditingId(t.id); setEditingTitle(t.title); }} title="Rename problem">
@@ -463,6 +463,23 @@ export default function Home() {
                                     </li>
                                 ))}
                             </ul>
+                        )}
+                        {threads.some(t => !!t.practiceState) && (
+                            <div className="practice-sessions">
+                                <p className="eyebrow">PRACTICE SESSIONS</p>
+                                <ul className="thread-list" aria-label="Active practice sessions">
+                                    {threads.filter(t => !!t.practiceState).map(t => (
+                                        <li key={t.id} className={t.id === threadId.current && practiceProblem !== null ? 'thread active' : 'thread'}>
+                                            <button type="button" className="thread-open" onClick={() => openThread(t)} title={`Practice: ${t.practiceState?.skill || t.title}`}>
+                                                <span>Practice: {t.practiceState?.skill || t.title}</span>
+                                            </button>
+                                            <button type="button" className="thread-delete" aria-label={`Delete ${t.title}`} onClick={() => deleteThread(t.id)} title="Delete problem">
+                                                <X size={14} />
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
                         )}
                     </div>
 
@@ -510,7 +527,7 @@ export default function Home() {
                             initialState={threads.find(t => t.id === threadId.current)?.practiceState ?? null}
                             onStateChange={savePracticeState}
                             onResult={recordResult}
-                            onExit={() => { setPracticeProblem(null); savePracticeState(null); }}
+                            onExit={() => setPracticeProblem(null)}
                         />
                     ) : (<>
                     <div className="page-heading">
