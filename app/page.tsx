@@ -420,9 +420,33 @@ export default function Home() {
                     math tutor
                     <span className="beta">EARLY ACCESS</span>
                 </a>
-                <span className="header-note">
-                    <GraduationCap size={18} /> A little clarity goes a long way.
-                </span>
+                <div className="topbar-right">
+                    <span className="header-note">
+                        <GraduationCap size={18} /> A little clarity goes a long way.
+                    </span>
+                    {workspaceId && (
+                        <div className="workspace-sync">
+                            <button type="button" className="sync-toggle" onClick={() => { setSyncOpen(o => !o); setSyncStatus(''); }}>
+                                <Link2 size={15} /> Sync devices
+                            </button>
+                            {syncOpen && (
+                                <div className="sync-panel">
+                                    <div className="sync-code-row">
+                                        <code title={workspaceId}>{workspaceId}</code>
+                                        <button type="button" aria-label="Copy sync code" onClick={() => { void navigator.clipboard?.writeText(workspaceId); setSyncStatus('Copied!'); }}>
+                                            <Copy size={12} />
+                                        </button>
+                                    </div>
+                                    <form onSubmit={linkWorkspace}>
+                                        <input value={syncInput} onChange={e => setSyncInput(e.target.value)} placeholder="Paste sync code…" aria-label="Sync code" />
+                                        <button type="submit" disabled={!syncInput.trim()}>Link</button>
+                                    </form>
+                                    {syncStatus && <span className="sync-status">{syncStatus}</span>}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
             </header>
 
             <div className="workspace">
@@ -491,29 +515,6 @@ export default function Home() {
                         <h3>Understand the why.</h3>
                         <p>Work through the steps. Ask a question. Make the method your own.</p>
                     </div>
-
-                    {workspaceId && (
-                        <div className="workspace-sync">
-                            <button type="button" className="sync-toggle" onClick={() => { setSyncOpen(o => !o); setSyncStatus(''); }}>
-                                <Link2 size={13} /> Sync devices
-                            </button>
-                            {syncOpen && (
-                                <div className="sync-panel">
-                                    <div className="sync-code-row">
-                                        <code title={workspaceId}>{workspaceId}</code>
-                                        <button type="button" aria-label="Copy sync code" onClick={() => { void navigator.clipboard?.writeText(workspaceId); setSyncStatus('Copied!'); }}>
-                                            <Copy size={12} />
-                                        </button>
-                                    </div>
-                                    <form onSubmit={linkWorkspace}>
-                                        <input value={syncInput} onChange={e => setSyncInput(e.target.value)} placeholder="Paste sync code…" aria-label="Sync code" />
-                                        <button type="submit" disabled={!syncInput.trim()}>Link</button>
-                                    </form>
-                                    {syncStatus && <span className="sync-status">{syncStatus}</span>}
-                                </div>
-                            )}
-                        </div>
-                    )}
 
                     <div className="scope-note">
                         First milestone<br />
