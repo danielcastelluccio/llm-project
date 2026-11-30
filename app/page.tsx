@@ -168,13 +168,15 @@ export default function Home() {
         let closed = false;
         let ws: WebSocket | null = null;
         let retryMs = 1000;
+        let openedOnce = false;
+        let failedAttempts = 0;
         let timer: ReturnType<typeof setTimeout> | null = null;
 
         const connect = () => {
             if (closed) return;
             const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(`${proto}//${window.location.host}/api/sync?clientId=${encodeURIComponent(clientIdRef.current)}`);
-            ws.onopen = () => { retryMs = 1000; };
+            ws.onopen = () => { openedOnce = true; failedAttempts = 0; retryMs = 1000; };
             ws.onmessage = (event) => {
                 try {
                     const msg = JSON.parse(String(event.data)) as { type?: string; senderId?: string | null };
@@ -185,6 +187,7 @@ export default function Home() {
             };
             ws.onclose = () => {
                 if (closed) return;
+                if (!openedOnce && ++failedAttempts >= 2) return;
                 timer = setTimeout(connect, retryMs);
                 retryMs = Math.min(retryMs * 2, 30000);
             };
