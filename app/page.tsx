@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
-import { readApiResponse } from '../lib/http';
+import { postApi } from '../lib/http';
 import { loadSavedThreads, saveStoredThreads } from '../lib/storage/threads';
 import { imageUploadError } from '../lib/uploads/limits';
 import WorkReview from '../components/WorkReview';
@@ -223,6 +223,11 @@ export default function Home() {
         const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo, photoKey: activePhotoKeyRef.current, draftPhotoKey: draftPhotoKeyRef.current, guide, guideTurns, hintLevel };
         setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
     }, [results, turns, activeProblem, activePhoto, guide, guideTurns, hintLevel]);
+    // A new submission starts a new sidebar entry if the open one already has work in it; the input box is left alone.
+    function startFresh() {
+        if (results.length || guide.length) threadId.current = -(++localCount.current);
+        setResults([]); setTurns([]); setGuide([]); setGuideTurns([]); setHintLevel(0); setGuideInput(''); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
+    }
     function openThread(t: Thread) {
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(t.practiceState ? t.practiceState.source : null);
         const currentId = threadId.current;
@@ -282,25 +287,14 @@ export default function Home() {
         }
     }
     async function send(nextProblem: string, message: string, history: Turn[], image: File|null = null, nextMode: SubmissionMode = 'solve') {
-        if (!history.length) {
-            if (results.length || guide.length) threadId.current = -(++localCount.current);
-            setResults([]); setTurns([]); setGuide([]); setGuideTurns([]); setHintLevel(0); setGuideInput(''); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
-        }
+        if (!history.length) startFresh();
         const id = ++requestId.current;
         setBusy(true); setError('');
         if (history.length) { setPending(message); setQuestion(''); }
         try {
-            let options: RequestInit;
-            if (image) {
-                const form = new FormData();
-                form.set('problem', nextProblem); form.set('message', message);
-                form.set('history', JSON.stringify(history)); form.set(history.length ? 'image' : 'problem_image', image);
-                if (!history.length) { form.set('work', ''); form.set('mode', nextMode); }
-                options = {method: 'POST', body: form};
-            } else {
-                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(history.length ? {problem: nextProblem, work: '', message, history} : {problem: nextProblem, work: '', mode: nextMode, message, history})};
-            }
-            const res = await fetch(history.length ? '/api/tutor' : '/api/work-check', options); const data = await readApiResponse<Result>(res, 'Could not get an explanation.');
+            const data = history.length
+                ? await postApi<Result>('/api/tutor', { problem: nextProblem, work: '', message, history }, image && { field: 'image', file: image }, 'Could not get an explanation.')
+                : await postApi<Result>('/api/work-check', { problem: nextProblem, work: '', mode: nextMode, message, history }, image && { field: 'problem_image', file: image }, 'Could not get an explanation.');
             if (id !== requestId.current) return;
             const nextActiveProblem = !history.length && data.interpretation ? plainText(data.interpretation.problem) || nextProblem : nextProblem;
             const nextResults = history.length ? [...results, data] : [data];
@@ -319,23 +313,12 @@ export default function Home() {
         const starting = action === 'start';
         const problemText = starting ? startProblem : activeProblem, image = starting ? startImage : activePhoto, history = starting ? [] : guideTurns;
         const level = action === 'hint' ? hintLevel + 1 : hintLevel;
-        if (starting) {
-            if (results.length || guide.length) threadId.current = -(++localCount.current);
-            setResults([]); setTurns([]); setGuide([]); setGuideTurns([]); setHintLevel(0); setGuideInput(''); setActiveProblem(''); setActivePhoto(null); setQuestion(''); setSession(n => n + 1);
-        }
+        if (starting) startFresh();
         const id = ++requestId.current;
         setBusy(true); setError('');
         if (action === 'reply') { setPending(message); setGuideInput(''); }
         try {
-            let options: RequestInit;
-            if (image) {
-                const form = new FormData();
-                form.set('problem', problemText); form.set('action', action); form.set('message', message); form.set('hint_level', String(level)); form.set('history', JSON.stringify(history)); form.set('image', image);
-                options = {method: 'POST', body: form};
-            } else {
-                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({problem: problemText, action, message, hint_level: level, history})};
-            }
-            const res = await fetch('/api/guide', options); const { response } = await readApiResponse<{ response: GuideResponse }>(res, 'Could not get guidance.');
+            const { response } = await postApi<{ response: GuideResponse }>('/api/guide', { problem: problemText, action, message, hint_level: level, history }, image && { field: 'image', file: image }, 'Could not get guidance.');
             if (id !== requestId.current) return;
             if (starting) { setActiveProblem(problemText); setActivePhoto(image); }
             setGuide(prev => [...prev, { learner: action === 'reply' ? message : '', action, response }]);
@@ -348,15 +331,7 @@ export default function Home() {
         const id = ++requestId.current;
         setBusy(true); setError('');
         try {
-            let options: RequestInit;
-            if (activePhoto) {
-                const form = new FormData();
-                form.set('problem', activeProblem); form.set('work', ''); form.set('mode', 'solve'); form.set('problem_image', activePhoto);
-                options = {method: 'POST', body: form};
-            } else {
-                options = {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({problem: activeProblem, work: '', mode: 'solve'})};
-            }
-            const res = await fetch('/api/work-check', options); const data = await readApiResponse<Result>(res, 'Could not get the solution.');
+            const data = await postApi<Result>('/api/work-check', { problem: activeProblem, work: '', mode: 'solve' }, activePhoto && { field: 'problem_image', file: activePhoto }, 'Could not get the solution.');
             if (id !== requestId.current) return;
             const message = 'Explain this problem with a full solution.';
             setActiveProblem(data.interpretation ? plainText(data.interpretation.problem) || activeProblem : activeProblem); setResults([data]); setTurns([{ role: 'user', content: message }, { role: 'assistant', content: JSON.stringify(data) }]); setQuestion('');

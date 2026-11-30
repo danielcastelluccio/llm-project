@@ -2,14 +2,14 @@
 
 First milestone: typed and photographed math problems, full explanations, follow-up questions, and model-directed text/math formatting.
 
-The application lives at the repository root. See [DESIGN.md](DESIGN.md) for the broader roadmap.
+The application lives at the repository root.
 
 ## Run locally
 
 Requires Node.js 22.13 or later (Node 24+ recommended for the TypeScript test runner).
 
 ```sh
-npm run install:ci
+npm install
 npm run dev
 ```
 
@@ -25,7 +25,7 @@ The adapter uses the OpenAI Responses API with structured output, `store: false`
 
 The model supplies explanations and final answers. The backend validates the response structure; no local mathematical solver, independent answer checker, or offline fallback is included.
 
-This milestone does not implement practice generation, accounts, or persistent history. Those remain in the design roadmap. Before public deployment with a paid API key, add persistent rate limits and a usage budget; the local server listens on loopback only.
+There are no accounts or persistent history: conversations, saved problems and mastery live in browser memory and are lost on refresh. Before public deployment with a paid API key, add persistent rate limits and a usage budget; the local server listens on loopback only.
 
 ## Checks
 
@@ -79,6 +79,8 @@ After an explanation (not a clarification), **Practice this concept** opens a fu
 
 Rendering adds a space between prose and inline math when the model omitted one (`spaceInlineMath`). Answers are hidden in the interface, not from the network: a check response also contains the model's full solution. Correctness is model-generated and not independently verified, so a generated problem could be ill-posed.
 
+**Guided practice.** **Guide me** next to the hint button starts the same guided session described below, scoped to the practice problem; **Resume the guide** reopens it after **Work on my own**. Reaching the answer with the guide solves the problem for 0.75 minus 0.1 per guide hint (floor 0.4), and any later solve of a guided problem is capped at that score. A guided solve never counts as a clean solve for weak spots. **Finish it** is the same as **Show the solution**: the problem is revealed and scores 0.
+
 ## Interactive graphs
 
 Graphs are an optional content segment, like text or math. The model may include `{ "type": "graph", "value": "<JSON>" }` in any content field, including steps and the intuition section, when a picture builds intuition. A graph explains itself: the JSON carries a required `caption` (what it shows and what to notice) and optional `experiments` (up to four suggested things to try, shown as "Things to try"), so it makes sense wherever the model places it. The JSON also holds 1–4 expressions, optional single-letter parameters with ranges and captions, `x`/`y` windows, optional `shade` regions and an optional draggable `point`.
@@ -98,8 +100,6 @@ The model never writes SVG, HTML or code. It supplies a JSON scene (`lib/diagram
 ## Tables
 
 A grid of values is content, not a picture, so it has its own segment, `{ "type": "table", "value": "<JSON>" }`, instead of being a diagram element (`lib/table/spec.ts`, `components/TableView.tsx`). Its keys are `rows` (required), `header`, `caption`, `align` per column, and `highlight` (a list of `[row, column]` cells to emphasize). A cell is a plain string or `{"math": "LaTeX"}`; text is never read as math. It renders as real, selectable, screen-reader-friendly content with `role` attributes (built from spans so it is valid inside paragraphs), scrolls sideways on narrow screens, and flattens to `a | b` lines wherever content is turned into plain text, so conversation history keeps it. Invalid tables are dropped like other visuals, and a table counts as content, so it can be the whole final answer (a truth table, for example). The model writes the cells of an ordinary table itself. When the cells follow from a formula, such as the outcomes of two dice or a multiplication table, it gives a `grid` instead (`rows`, `cols`, a `cell` formula in `R` and `C`, an optional `highlight` condition and `corner` label). The cells are computed when the table is parsed, so they cannot be wrong, highlighted cells are counted in the caption, and the result renders exactly like any other table.
-
-**Guided practice.** **Guide me** next to the hint button starts the same guided session described below, scoped to the practice problem; **Resume the guide** reopens it after **Work on my own**. Reaching the answer with the guide solves the problem for 0.75 minus 0.1 per guide hint (floor 0.4), and any later solve of a guided problem is capped at that score. A guided solve never counts as a clean solve for weak spots. **Finish it** is the same as **Show the solution**: the problem is revealed and scores 0.
 
 ## Submitting a problem
 

@@ -67,5 +67,5 @@ test('the running record of completed steps is cumulative, cleared on start and 
  assert.deepEqual(validateGuideResponse({...turn,established:sofar},'start').established,[]);
  assert.throws(()=>validateGuideResponse({...turn,established:'x=4'},'reply'));
  assert.throws(()=>validateGuideResponse({...turn,established:Array(13).fill(m('x'))},'reply'));
- const {established,...old}=turn;assert.throws(()=>validateGuideResponse(old,'reply'));
+ const old={...turn};delete old.established;assert.throws(()=>validateGuideResponse(old,'reply'));
 });
