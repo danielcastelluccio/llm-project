@@ -31,7 +31,7 @@ function Arrow({from,to,color}:{from:Pt;to:Pt;color:string}) {
 export default function DiagramPanel({json}:{json:string}) {
   const parsed=useMemo(()=>{try{return {spec:parseDiagramSpec(json)};}catch{return {};}},[json]);
   if(!parsed.spec)return <span className="graph-error" role="note">This diagram could not be drawn.</span>;
-  return <Diagram spec={parsed.spec}/>;
+  return <Diagram key={json} spec={parsed.spec}/>;
 }
 
 function Diagram({spec}:{spec:DiagramSpec}) {

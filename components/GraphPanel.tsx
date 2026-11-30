@@ -23,7 +23,7 @@ const featureText=(f:Feature)=>{
 export default function GraphPanel({json}:{json:string}) {
   const parsed=useMemo(()=>{try{return {spec:parseGraphSpec(json)};}catch(error){return {error:error instanceof Error?error.message:'Invalid graph'};}},[json]);
   if(!parsed.spec)return <span className="graph-error" role="note">This graph could not be drawn.</span>;
-  return <Graph spec={parsed.spec}/>;
+  return <Graph key={json} spec={parsed.spec}/>;
 }
 
 function Graph({spec}:{spec:GraphSpec}) {

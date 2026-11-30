@@ -241,9 +241,8 @@ h1 {
 
 .studio-grid {
   display: grid;
-  grid-template-columns: minmax(280px, .8fr) minmax(360px,1.2fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
-  align-items: start;
 }
 
 .input-panel,.explanation-panel {
@@ -710,9 +709,6 @@ footer span {
   }
   h1 {
     font-size: 32px;
-  }
-  .studio-grid {
-    grid-template-columns: 1fr;
   }
   .empty-state {
     padding: 40px 10px;
