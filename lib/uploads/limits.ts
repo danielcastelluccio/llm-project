@@ -7,3 +7,9 @@ export function imageUploadError(file:{type:string;size:number}):string|null {
   if(file.size===0)return 'The image file is empty. Please choose another photo.';
   return null;
 }
+export async function fileToDataUrl(file:File):Promise<string> {
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  let binary='';
+  for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return `data:${file.type};base64,${btoa(binary)}`;
+}
