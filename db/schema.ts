@@ -11,5 +11,6 @@ export const threads = sqliteTable("threads", {
   turns: text("turns").notNull().default("[]"),
   photoKey: text("photo_key"),
   draftPhotoKey: text("draft_photo_key"),
+  practiceState: text("practice_state"),
   updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 });

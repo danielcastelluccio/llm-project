@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { getBucket, getDb } from '../../../../db';
 import { threads } from '../../../../db/schema';
 import { checkSameOrigin, getWorkspaceId, setWorkspaceCookie } from '../../../../lib/workspace/session';
+import { notifyWorkspaceSync } from '../../../../lib/sync/notify';
 
 function parseId(raw: string): number | null {
   const id = Number(raw);
@@ -46,6 +47,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (Array.isArray(body.turns)) updates.turns = JSON.stringify(body.turns);
   if (body.photoKey === null || typeof body.photoKey === 'string') updates.photoKey = body.photoKey;
   if (body.draftPhotoKey === null || typeof body.draftPhotoKey === 'string') updates.draftPhotoKey = body.draftPhotoKey;
+  if ('practiceState' in body) {
+    updates.practiceState = body.practiceState && typeof body.practiceState === 'object' && !Array.isArray(body.practiceState) ? JSON.stringify(body.practiceState) : null;
+  }
 
   const [updated] = await db
     .update(threads)
@@ -54,6 +58,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     .returning();
 
   if (!updated) return Response.json({ error: 'Thread not found.' }, { status: 404, headers });
+
+  await notifyWorkspaceSync(workspaceId, request.headers.get('x-client-id'));
 
   return Response.json(
     {
@@ -66,6 +72,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         turns: JSON.parse(updated.turns || '[]'),
         photoKey: updated.photoKey,
         draftPhotoKey: updated.draftPhotoKey,
+        practiceState: (() => { try { return updated.practiceState ? JSON.parse(updated.practiceState) : null; } catch { return null; } })(),
         updatedAt: updated.updatedAt,
       },
     },
@@ -98,6 +105,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     .returning();
 
   if (!deleted) return Response.json({ error: 'Thread not found.' }, { status: 404, headers });
+
+  await notifyWorkspaceSync(workspaceId, request.headers.get('x-client-id'));
 
   const keys = [deleted.photoKey, deleted.draftPhotoKey].filter((k): k is string => Boolean(k));
   if (keys.length > 0) {

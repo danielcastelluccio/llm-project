@@ -4,7 +4,7 @@ import { readApiResponse } from '../lib/http';
 import { loadSavedThreads, saveStoredThreads } from '../lib/storage/threads';
 import { imageUploadError } from '../lib/uploads/limits';
 import WorkReview from '../components/WorkReview';
-import PracticeScreen from '../components/PracticeScreen';
+import PracticeScreen, { type PersistedPracticeState } from '../components/PracticeScreen';
 import GuideTranscript, { GuideSoFar } from '../components/GuideTranscript';
 import {INITIAL_MASTERY,skillKey,updateMastery,type Mastery} from '../lib/practice/mastery';
 import {plainText} from '../lib/tutor/contract';
@@ -14,8 +14,8 @@ import { RichContent } from '../components/MathText';
 import { ArrowUp, ArrowUpRight, Check, Copy, Link2, LoaderCircle, Pencil, Plus, Sparkles, GraduationCap, Camera, X, Dumbbell, Lightbulb } from 'lucide-react';
 import type { Content, TutorResponse, Turn } from '../lib/tutor/contract';
 type Mode = SubmissionMode | 'guide';
-type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null; guide: GuideEntry[]; guideTurns: Turn[]; hintLevel: number; photoKey?: string|null; draftPhotoKey?: string|null };
-type RemoteThread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photoKey: string|null; draftPhotoKey: string|null };
+type Thread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photo: File|null; draftPhoto: File|null; guide: GuideEntry[]; guideTurns: Turn[]; hintLevel: number; photoKey?: string|null; draftPhotoKey?: string|null; practiceState?: PersistedPracticeState|null };
+type RemoteThread = { id: number; title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photoKey: string|null; draftPhotoKey: string|null; practiceState?: PersistedPracticeState|null };
 type Result = { response: TutorResponse; interpretation?: Interpretation; review?: Review|null };
 const modes: { id: Mode; label: string; hint: string; action: string }[] = [
     { id: 'guide', label: 'Guide me through it', hint: 'One step at a time', action: 'Guide me' },
@@ -41,6 +41,8 @@ export default function Home() {
         (null);
     const [problem, setProblem] = useState(''), [mode, setMode] = useState<Mode>('solve'), [guide, setGuide] = useState<GuideEntry[]>([]), [guideTurns, setGuideTurns] = useState<Turn[]>([]), [hintLevel, setHintLevel] = useState(0), [guideInput, setGuideInput] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [pending, setPending] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
+    const clientIdRef = useRef(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Math.random()));
+    const [syncReady, setSyncReady] = useState(false);
     async function fetchRemoteImage(key: string|null|undefined): Promise<File|null> {
         if (!key) return null;
         try {
@@ -51,7 +53,7 @@ export default function Home() {
             return new File([blob], name, { type: blob.type || 'image/jpeg' });
         } catch { return null; }
     }
-    async function loadRemoteThreads(): Promise<boolean> {
+    async function loadRemoteThreads(silentRefresh = false): Promise<boolean> {
         try {
             const res = await fetch('/api/threads');
             const data = await res.json().catch(() => ({})) as { workspaceId?: string; threads?: RemoteThread[]; persistenceAvailable?: boolean; error?: string };
@@ -66,17 +68,34 @@ export default function Home() {
             }
             if (!data.persistenceAvailable || !Array.isArray(data.threads)) return false;
             remoteRef.current = true;
+            setSyncReady(true);
             const restored: Thread[] = await Promise.all(data.threads.map(async t => ({
                 id: t.id, title: t.title, problem: t.problem, activeProblem: t.activeProblem, results: t.results, turns: t.turns,
                 photoKey: t.photoKey, draftPhotoKey: t.draftPhotoKey,
                 photo: await fetchRemoteImage(t.photoKey), draftPhoto: await fetchRemoteImage(t.draftPhotoKey),
                 guide: [], guideTurns: [], hintLevel: 0,
+                practiceState: t.practiceState ?? null,
             })));
             setThreads(restored);
+            if (silentRefresh) {
+                const active = restored.find(t => t.id === threadId.current);
+                if (active) {
+                    setActiveProblem(active.activeProblem);
+                    setResults(active.results);
+                    setTurns(active.turns);
+                    if (!problem.trim()) setProblem(active.problem);
+                    if (active.practiceState && practiceProblem === null) {
+                        setPracticeProblem(active.practiceState.source);
+                    }
+                }
+                return true;
+            }
             if (restored.length > 0) {
-                const active = restored[0];
+                const local = await loadSavedThreads<Thread>(STORAGE_KEY).catch(() => null);
+                const active = (typeof local?.activeId === 'number' ? restored.find(t => t.id === local.activeId) : undefined) ?? restored[0];
                 threadId.current = active.id; draftPhotoKeyRef.current = active.draftPhotoKey ?? null; activePhotoKeyRef.current = active.photoKey ?? null;
                 setProblem(active.problem); setPhoto(active.draftPhoto); setActiveProblem(active.activeProblem); setActivePhoto(active.photo); setResults(active.results); setTurns(active.turns);
+                setPracticeProblem(active.practiceState ? active.practiceState.source : null);
             } else {
                 threadId.current = -(++localCount.current); draftPhotoKeyRef.current = null; activePhotoKeyRef.current = null;
                 setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]);
@@ -89,10 +108,10 @@ export default function Home() {
         if (!remoteRef.current) return;
         try {
             if (targetId > 0) {
-                await fetch(`/api/threads/${targetId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                await fetch(`/api/threads/${targetId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current }, body: JSON.stringify(payload) });
                 return;
             }
-            const res = await fetch('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            const res = await fetch('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current }, body: JSON.stringify(payload) });
             if (!res.ok) return;
             const data = await res.json() as { thread?: { id: number } };
             const createdId = data.thread?.id;
@@ -135,6 +154,7 @@ export default function Home() {
                         setThreads(restored);
                         const active = restored.find(t => t.id === parsed.activeId) ?? restored[0];
                         threadId.current = active.id; setProblem(active.problem); setPhoto(active.draftPhoto); setActiveProblem(active.activeProblem); setActivePhoto(active.photo); setResults(active.results); setTurns(active.turns);
+                        setPracticeProblem(active.practiceState ? active.practiceState.source : null);
                     }
                 }
             }
@@ -143,6 +163,49 @@ export default function Home() {
         void init();
         return () => { cancelled = true; };
     }, []);
+    useEffect(() => {
+        if (!syncReady) return;
+        let closed = false;
+        let ws: WebSocket | null = null;
+        let retryMs = 1000;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const connect = () => {
+            if (closed) return;
+            const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${proto}//${window.location.host}/api/sync?clientId=${encodeURIComponent(clientIdRef.current)}`);
+            ws.onopen = () => { retryMs = 1000; };
+            ws.onmessage = (event) => {
+                try {
+                    const msg = JSON.parse(String(event.data)) as { type?: string; senderId?: string | null };
+                    if (msg.type === 'threads_updated' && msg.senderId !== clientIdRef.current) {
+                        void loadRemoteThreads(true);
+                    }
+                } catch { /* ignore malformed broadcast */ }
+            };
+            ws.onclose = () => {
+                if (closed) return;
+                timer = setTimeout(connect, retryMs);
+                retryMs = Math.min(retryMs * 2, 30000);
+            };
+            ws.onerror = () => { ws?.close(); };
+        };
+
+        const onFocusOrVisible = () => {
+            if (document.visibilityState === 'visible') void loadRemoteThreads(true);
+        };
+
+        connect();
+        window.addEventListener('focus', onFocusOrVisible);
+        document.addEventListener('visibilitychange', onFocusOrVisible);
+        return () => {
+            closed = true;
+            if (timer) clearTimeout(timer);
+            ws?.close();
+            window.removeEventListener('focus', onFocusOrVisible);
+            document.removeEventListener('visibilitychange', onFocusOrVisible);
+        };
+    }, [syncReady]);
     useEffect(() => {
         if (!hydrated.current) return;
         const snapshot = threads.map(t => (t.id === threadId.current ? { ...t, problem, draftPhoto: photo } : t));
@@ -158,11 +221,21 @@ export default function Home() {
         setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
     }, [results, turns, activeProblem, activePhoto, guide, guideTurns, hintLevel]);
     function openThread(t: Thread) {
-        requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null);
+        requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(t.practiceState ? t.practiceState.source : null);
         const currentId = threadId.current;
         setThreads(prev => prev.map(item => item.id === currentId ? { ...item, problem, draftPhoto: photo, draftPhotoKey: draftPhotoKeyRef.current } : item));
         threadId.current = t.id; draftPhotoKeyRef.current = t.draftPhotoKey ?? null; activePhotoKeyRef.current = t.photoKey ?? null;
         setProblem(t.problem); setPhoto(t.draftPhoto); setActiveProblem(t.activeProblem); setActivePhoto(t.photo); setResults(t.results); setTurns(t.turns); setGuide(t.guide); setGuideTurns(t.guideTurns); setHintLevel(t.hintLevel); setGuideInput(''); setQuestion(''); setSession(n => n + 1);
+    }
+    function savePracticeState(nextPracticeState: PersistedPracticeState | null) {
+        const currentId = threadId.current;
+        setThreads(prev => prev.map(t => t.id === currentId ? { ...t, practiceState: nextPracticeState } : t));
+        if (!remoteRef.current || currentId <= 0) return;
+        void fetch(`/api/threads/${currentId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current },
+            body: JSON.stringify({ practiceState: nextPracticeState }),
+        }).catch(() => {});
     }
     function renameThread(id: number, rawTitle: string) {
         const nextTitle = rawTitle.trim().slice(0, 200);
@@ -174,7 +247,7 @@ export default function Home() {
         if (id > 0) {
             void fetch(`/api/threads/${id}`, {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current },
                 body: JSON.stringify({ title: nextTitle }),
             });
             return;
@@ -193,7 +266,7 @@ export default function Home() {
     function deleteThread(id: number) {
         const remaining = threads.filter(t => t.id !== id);
         setThreads(remaining);
-        if (id > 0 && remoteRef.current) void fetch(`/api/threads/${id}`, { method: 'DELETE' });
+        if (id > 0 && remoteRef.current) void fetch(`/api/threads/${id}`, { method: 'DELETE', headers: { 'X-Client-Id': clientIdRef.current } });
         if (id !== threadId.current) return;
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null); setQuestion(''); setGuideInput(''); setSession(n => n + 1);
         if (remaining.length > 0) {
@@ -430,7 +503,15 @@ export default function Home() {
 
                 <main>
                     {practiceProblem !== null ? (
-                        <PracticeScreen key={session + ':' + plainText(practiceProblem)} problem={practiceProblem} mastery={mastery} onResult={recordResult} onExit={() => setPracticeProblem(null)} />
+                        <PracticeScreen
+                            key={session + ':' + plainText(practiceProblem)}
+                            problem={practiceProblem}
+                            mastery={mastery}
+                            initialState={threads.find(t => t.id === threadId.current)?.practiceState ?? null}
+                            onStateChange={savePracticeState}
+                            onResult={recordResult}
+                            onExit={() => { setPracticeProblem(null); savePracticeState(null); }}
+                        />
                     ) : (<>
                     <div className="page-heading">
                         <div>

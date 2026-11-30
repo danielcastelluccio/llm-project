@@ -20,6 +20,7 @@ const MAX_DISPUTES=2;
 type Run={item:Item;attempt:string;checked:string;photo:File|null;checkedPhoto:File|null;lastWeak:string[];disputes:number;disputing:boolean;reason:string;ruling:Ruling|null;ask:string;asking:string;guide:GuideEntry[];guideTurns:Turn[];guiding:boolean;guideLevel:number;guideHints:number;guideInput:string;guidePending:string;qa:Qa[];hints:TutorResponse[];wrong:number;feedback:Evaluation|null;solution:Evaluation|null;status:'active'|'solved'|'revealed';score:number|null;busy:boolean;error:string};
 type Done={level:number;variation:string;question:Content;status:'solved'|'revealed'|'skipped'|'missed';score:number|null};
 type State={skill:string;startScore:number|null;pool:Item[];current:Run|null;done:Done[];weak:Weak[]};
+export type PersistedPracticeState=State&{source:Content};
 const WEAK_TARGETS=3;
 const signature=(weak:Weak[])=>topWeak(weak,WEAK_TARGETS).join('|');
 // A pooled problem is only usable if it still matches the learner's level and weak spots.
@@ -65,12 +66,17 @@ function TutorBody({response}:{response:TutorResponse}) {
         </>
     );
 }
-export default function PracticeScreen({problem:source,mastery,onResult,onExit}:{problem:Content;mastery:Record<string,Mastery>;onResult:(skill:string,level:number,score:number)=>void;onExit:()=>void}) {
+export default function PracticeScreen({problem:source,mastery,initialState,onStateChange,onResult,onExit}:{problem:Content;mastery:Record<string,Mastery>;initialState?:PersistedPracticeState|null;onStateChange?:(state:PersistedPracticeState)=>void;onResult:(skill:string,level:number,score:number)=>void;onExit:()=>void}) {
     const problem=plainText(source);
-    const [s,setS]=useState<State>({skill:'',startScore:null,pool:[],current:null,done:[],weak:[]});
+    const [s,setS]=useState<State>(()=>initialState?{skill:initialState.skill,startScore:initialState.startScore,pool:initialState.pool,current:initialState.current?{...initialState.current,photo:null,checkedPhoto:null,busy:false}:null,done:initialState.done,weak:initialState.weak}:{skill:'',startScore:null,pool:[],current:null,done:[],weak:[]});
     const [fetching,setFetching]=useState(false),[fetchError,setFetchError]=useState(''),[summary,setSummary]=useState(false);
-    const latest=useRef(s),nextId=useRef(0);
+    const latest=useRef(s),nextId=useRef(initialState?Math.max(0,...initialState.pool.map(p=>p.id+1),initialState.current?initialState.current.item.id+1:0):0),onStateChangeRef=useRef(onStateChange);
     useEffect(()=>{latest.current=s;},[s]);
+    useEffect(()=>{onStateChangeRef.current=onStateChange;},[onStateChange]);
+    useEffect(()=>{
+        if(!onStateChangeRef.current||(!s.current&&s.pool.length===0&&s.done.length===0))return;
+        onStateChangeRef.current({source,skill:s.skill,startScore:s.startScore,pool:s.pool,current:s.current?{...s.current,photo:null,checkedPhoto:null,busy:false}:null,done:s.done,weak:s.weak});
+    },[s,source]);
     const m=mastery[skillKey(s.skill)]??INITIAL_MASTERY,target=levelForMastery(m.score);
     const patchRun=(change:Partial<Run>)=>setS(prev=>prev.current?{...prev,current:{...prev.current,...change}}:prev);
 

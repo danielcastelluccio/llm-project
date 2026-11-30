@@ -2,6 +2,16 @@ import { asc, eq } from 'drizzle-orm';
 import { getDb } from '../../../db';
 import { threads } from '../../../db/schema';
 import { checkSameOrigin, getWorkspaceId, setWorkspaceCookie } from '../../../lib/workspace/session';
+import { notifyWorkspaceSync } from '../../../lib/sync/notify';
+
+function safeParseJson(raw: string | null) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 
 function serializeRow(row: typeof threads.$inferSelect) {
   return {
@@ -13,6 +23,7 @@ function serializeRow(row: typeof threads.$inferSelect) {
     turns: JSON.parse(row.turns || '[]'),
     photoKey: row.photoKey,
     draftPhotoKey: row.draftPhotoKey,
+    practiceState: safeParseJson(row.practiceState),
     updatedAt: row.updatedAt,
   };
 }
@@ -81,6 +92,7 @@ export async function POST(request: Request) {
   const turns = Array.isArray(body.turns) ? JSON.stringify(body.turns) : '[]';
   const photoKey = typeof body.photoKey === 'string' && body.photoKey ? body.photoKey : null;
   const draftPhotoKey = typeof body.draftPhotoKey === 'string' && body.draftPhotoKey ? body.draftPhotoKey : null;
+  const practiceState = body.practiceState && typeof body.practiceState === 'object' && !Array.isArray(body.practiceState) ? JSON.stringify(body.practiceState) : null;
 
   const [created] = await db
     .insert(threads)
@@ -93,9 +105,12 @@ export async function POST(request: Request) {
       turns,
       photoKey,
       draftPhotoKey,
+      practiceState,
       updatedAt: new Date().toISOString(),
     })
     .returning();
+
+  await notifyWorkspaceSync(workspaceId, request.headers.get('x-client-id'));
 
   return Response.json({ thread: serializeRow(created) }, { status: 201, headers });
 }

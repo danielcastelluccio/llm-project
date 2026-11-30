@@ -1,0 +1,1 @@
+ALTER TABLE `threads` ADD `practice_state` text;
