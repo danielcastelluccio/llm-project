@@ -185,7 +185,8 @@ export default function Home() {
         const existing = threads.find(t => t.id === threadId.current);
         const title = existing?.title && existing.title !== 'New problem' ? existing.title : (plainText(opening) || activeProblem);
         const saved: Thread = { id: threadId.current, title, problem, activeProblem, results, turns, photo: activePhoto, draftPhoto: photo, photoKey: activePhotoKeyRef.current, draftPhotoKey: draftPhotoKeyRef.current, guide, guideTurns, hintLevel };
-        setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? saved : t) : [...prev, saved]);
+        // The practice session lives on the thread but is saved by its own handler, so keep whatever the list entry has.
+        setThreads(prev => prev.some(t => t.id === saved.id) ? prev.map(t => t.id === saved.id ? { ...saved, practiceState: t.practiceState } : t) : [...prev, saved]);
     }, [results, turns, activeProblem, activePhoto, guide, guideTurns, hintLevel]);
     // A new submission starts a new sidebar entry if the open one already has work in it; the input box is left alone.
     function startFresh() {
