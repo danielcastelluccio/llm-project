@@ -6,59 +6,37 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "install:ci": "node scripts/install-ci.mjs",
-    "predev": "node -e \"if (!require('fs').existsSync('.wrangler/state/v3/d1')) require('child_process').execSync('npx wrangler d1 migrations apply mathtutor --local', { stdio: 'inherit' })\"",
-    "dev": "node --env-file-if-exists=.env.local node_modules/vinext/dist/cli.js dev --host 127.0.0.1 --port 5173",
-    "build": "node node_modules/vinext/dist/cli.js build",
-    "start": "node --env-file-if-exists=.env.local node_modules/vinext/dist/cli.js start --host 127.0.0.1 --port 5173",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate",
+    "dev": "next dev --hostname 127.0.0.1 --port 5173",
+    "predev": "wrangler d1 migrations apply DB --local",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 5173",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .open-next",
     "test": "node --import tsx --test tests/*.test.mjs",
-    "predev:vinext": "node -e \"if (!require('fs').existsSync('.wrangler/state/v3/d1')) require('child_process').execSync('npx wrangler d1 migrations apply mathtutor --local', { stdio: 'inherit' })\"",
-    "dev:vinext": "vinext dev --port 3001",
-    "build:vinext": "vinext build",
-    "prestart:vinext": "node -e \"if (!require('fs').existsSync('.wrangler/state/v3/d1')) require('child_process').execSync('npx wrangler d1 migrations apply mathtutor --local', { stdio: 'inherit' })\"",
-    "start:vinext": "wrangler dev --config dist/server/wrangler.json --persist-to .wrangler/state",
-    "predeploy:vinext": "grep '^OPENAI_API_KEY=' .env.local | cut -d '=' -f2- | wrangler secret put OPENAI_API_KEY",
-    "deploy:vinext": "wrangler deploy --config dist/server/wrangler.json",
-    "pretest_deploy:vinext": "grep '^OPENAI_API_KEY=' .env.local | cut -d '=' -f2- | wrangler secret put OPENAI_API_KEY --name mathtutor_test",
-    "test_deploy:vinext": "wrangler deploy --config dist/server/wrangler.json --name mathtutor_test"
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
   },
   "dependencies": {
     "@types/katex": "^0.16.8",
-    "drizzle-orm": "0.45.2",
     "katex": "^0.19.0",
     "lucide-react": "^1.31.0",
-    "next": "16.3.4",
+    "next": "16.4.6",
     "react": "19.2.6",
     "react-dom": "19.2.6",
-    "zod": "^3.25.76"
+    "zod": "^3.25.76",
+    "@opennextjs/cloudflare": "^1.20.19"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.37.1",
-    "@cloudflare/workers-types": "4.20260515.1",
+    "@cloudflare/workers-types": "^5.20261127.1",
     "@tailwindcss/postcss": "4.2.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "@vitejs/plugin-react": "6.0.2",
-    "@vitejs/plugin-rsc": "0.5.26",
-    "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.3.4",
-    "json-rpc-2.0": "1.7.1",
-    "raw-body": "3.0.2",
-    "react-server-dom-webpack": "19.2.6",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
-    "vinext": "1.0.0-beta.5",
-    "vite": "8.0.13",
-    "wrangler": "4.92.0"
+    "wrangler": "^4.148.0",
+    "tsx": "^4.23.15"
   },
-  "type": "module",
-  "overrides": {
-    "miniflare": {
-      "sharp": "0.35.4"
-    }
-  }
+  "type": "module"
 }

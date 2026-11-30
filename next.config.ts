@@ -1,9 +1,9 @@
 import type { NextConfig } from "next";
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
-const nextConfig: NextConfig = {
-  // Multipart uploads pass through Vinext’s server-action body reader before routing.
-  // Allow two 5 MB work-check photos plus multipart boundaries and text.
-  experimental: {serverActions: {bodySizeLimit: "12mb"}},
-};
+const nextConfig: NextConfig = {};
+
+// Gives `next dev` local D1 and R2 bindings from wrangler.jsonc.
+initOpenNextCloudflareForDev();
 
 export default nextConfig;

@@ -1,17 +1,10 @@
-export async function loadCloudflareEnv(): Promise<Cloudflare.Env> {
-  try {
-    const specifier = 'cloudflare:workers';
-    const mod = (await import(/* @vite-ignore */ specifier)) as { env?: Cloudflare.Env };
-    return mod.env ?? {};
-  } catch {
-    return {};
-  }
-}
+import { getCloudflareContext } from '@opennextjs/cloudflare';
 
-export async function getEnvVar(name: keyof Cloudflare.Env & string): Promise<string | undefined> {
-  const cfEnv = await loadCloudflareEnv();
-  const cfValue = cfEnv[name];
-  if (typeof cfValue === 'string' && cfValue) return cfValue;
-  if (typeof process !== 'undefined' && process.env?.[name]) return process.env[name];
-  return undefined;
+// Worker bindings and secrets first, then process.env (.env.local during `next dev`, plain node in tests).
+export async function getEnvVar(name: string): Promise<string | undefined> {
+  try {
+    const value = (await getCloudflareContext({ async: true })).env[name as keyof CloudflareEnv];
+    if (typeof value === 'string' && value) return value;
+  } catch { /* not running in a Worker or next dev */ }
+  return process.env[name] || undefined;
 }

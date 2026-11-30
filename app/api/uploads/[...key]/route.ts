@@ -1,4 +1,4 @@
-import { getBucket } from '../../../../db';
+import { getBucket } from '../../../../lib/db';
 import { getWorkspaceId } from '../../../../lib/workspace/session';
 
 export async function GET(request: Request, context: { params: Promise<{ key: string[] }> }) {

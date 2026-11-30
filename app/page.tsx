@@ -41,7 +41,6 @@ export default function Home() {
         (null);
     const [problem, setProblem] = useState(''), [mode, setMode] = useState<Mode>('solve'), [guide, setGuide] = useState<GuideEntry[]>([]), [guideTurns, setGuideTurns] = useState<Turn[]>([]), [hintLevel, setHintLevel] = useState(0), [guideInput, setGuideInput] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [pending, setPending] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
-    const clientIdRef = useRef(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Math.random()));
     const [syncReady, setSyncReady] = useState(false);
     async function fetchRemoteImage(key: string|null|undefined): Promise<File|null> {
         if (!key) return null;
@@ -108,10 +107,10 @@ export default function Home() {
         if (!remoteRef.current) return;
         try {
             if (targetId > 0) {
-                await fetch(`/api/threads/${targetId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current }, body: JSON.stringify(payload) });
+                await fetch(`/api/threads/${targetId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
                 return;
             }
-            const res = await fetch('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current }, body: JSON.stringify(payload) });
+            const res = await fetch('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
             if (!res.ok) return;
             const data = await res.json() as { thread?: { id: number } };
             const createdId = data.thread?.id;
@@ -163,50 +162,15 @@ export default function Home() {
         void init();
         return () => { cancelled = true; };
     }, []);
+    // Pick up changes made in another tab or device whenever this one comes back into view.
     useEffect(() => {
         if (!syncReady) return;
-        let closed = false;
-        let ws: WebSocket | null = null;
-        let retryMs = 1000;
-        let openedOnce = false;
-        let failedAttempts = 0;
-        let timer: ReturnType<typeof setTimeout> | null = null;
-
-        const connect = () => {
-            if (closed) return;
-            const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            ws = new WebSocket(`${proto}//${window.location.host}/api/sync?clientId=${encodeURIComponent(clientIdRef.current)}`);
-            ws.onopen = () => { openedOnce = true; failedAttempts = 0; retryMs = 1000; };
-            ws.onmessage = (event) => {
-                try {
-                    const msg = JSON.parse(String(event.data)) as { type?: string; senderId?: string | null };
-                    if (msg.type === 'threads_updated' && msg.senderId !== clientIdRef.current) {
-                        void loadRemoteThreads(true);
-                    }
-                } catch { /* ignore malformed broadcast */ }
-            };
-            ws.onclose = () => {
-                if (closed) return;
-                if (!openedOnce && ++failedAttempts >= 2) return;
-                timer = setTimeout(connect, retryMs);
-                retryMs = Math.min(retryMs * 2, 30000);
-            };
-            ws.onerror = () => { ws?.close(); };
-        };
-
-        const onFocusOrVisible = () => {
-            if (document.visibilityState === 'visible') void loadRemoteThreads(true);
-        };
-
-        connect();
-        window.addEventListener('focus', onFocusOrVisible);
-        document.addEventListener('visibilitychange', onFocusOrVisible);
+        const refresh = () => { if (document.visibilityState === 'visible') void loadRemoteThreads(true); };
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
         return () => {
-            closed = true;
-            if (timer) clearTimeout(timer);
-            ws?.close();
-            window.removeEventListener('focus', onFocusOrVisible);
-            document.removeEventListener('visibilitychange', onFocusOrVisible);
+            window.removeEventListener('focus', refresh);
+            document.removeEventListener('visibilitychange', refresh);
         };
     }, [syncReady]);
     useEffect(() => {
@@ -241,7 +205,7 @@ export default function Home() {
         if (!remoteRef.current || currentId <= 0) return;
         void fetch(`/api/threads/${currentId}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ practiceState: nextPracticeState }),
         }).catch(() => {});
     }
@@ -255,7 +219,7 @@ export default function Home() {
         if (id > 0) {
             void fetch(`/api/threads/${id}`, {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ title: nextTitle }),
             });
             return;
@@ -274,7 +238,7 @@ export default function Home() {
     function deleteThread(id: number) {
         const remaining = threads.filter(t => t.id !== id);
         setThreads(remaining);
-        if (id > 0 && remoteRef.current) void fetch(`/api/threads/${id}`, { method: 'DELETE', headers: { 'X-Client-Id': clientIdRef.current } });
+        if (id > 0 && remoteRef.current) void fetch(`/api/threads/${id}`, { method: 'DELETE' });
         if (id !== threadId.current) return;
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null); setQuestion(''); setGuideInput(''); setSession(n => n + 1);
         if (remaining.length > 0) {
