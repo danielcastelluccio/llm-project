@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { getDb } from '../../../db';
 import { threads } from '../../../db/schema';
 import { serializeThread, threadFields } from '../../../lib/threads';
+import { notifyWorkspaceSync } from '../../../lib/sync/notify';
 import { checkSameOrigin, getWorkspaceId, setWorkspaceCookie } from '../../../lib/workspace/session';
 
 export async function GET(request: Request) {
@@ -32,5 +33,6 @@ export async function POST(request: Request) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ error: 'Invalid thread data.' }, { status: 400 });
 
   const [created] = await (await getDb()).insert(threads).values({ ...threadFields(body as Record<string, unknown>), userId: workspaceId }).returning();
+  await notifyWorkspaceSync(workspaceId, request.headers.get('x-client-id'));
   return Response.json({ thread: serializeThread(created) }, { status: 201, headers });
 }

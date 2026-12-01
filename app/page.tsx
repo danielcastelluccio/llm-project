@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { postApi } from '../lib/http';
 import { loadSavedThreads, saveStoredThreads } from '../lib/storage/threads';
+import { canApplyRemoteProblemText } from '../lib/sync/draft';
 import { imageUploadError } from '../lib/uploads/limits';
 import WorkReview from '../components/WorkReview';
 import PracticeScreen, { type PersistedPracticeState } from '../components/PracticeScreen';
@@ -32,7 +33,7 @@ export default function Home() {
         const url = URL.createObjectURL(photo); setPreview(url);
         return () => URL.revokeObjectURL(url);
     }, [photo]);
-    const requestId = useRef(0), threadId = useRef(0), localCount = useRef(0), hydrated = useRef(false), remoteRef = useRef(false);
+    const requestId = useRef(0), threadId = useRef(0), localCount = useRef(0), hydrated = useRef(false), remoteRef = useRef(false), syncFetchIdRef = useRef(0);
     const [threads, setThreads] = useState<Thread[]>([]);
     const [editingId, setEditingId] = useState<number|null>(null), [editingTitle, setEditingTitle] = useState('');
     const [workspaceId, setWorkspaceId] = useState(''), [syncOpen, setSyncOpen] = useState(false), [syncInput, setSyncInput] = useState(''), [syncStatus, setSyncStatus] = useState('');
@@ -41,7 +42,26 @@ export default function Home() {
         (null);
     const [problem, setProblem] = useState(''), [mode, setMode] = useState<Mode>('solve'), [guide, setGuide] = useState<GuideEntry[]>([]), [guideTurns, setGuideTurns] = useState<Turn[]>([]), [hintLevel, setHintLevel] = useState(0), [guideInput, setGuideInput] = useState(''), [activeProblem, setActiveProblem] = useState(''), [question, setQuestion] = useState(''), [pending, setPending] = useState(''), [turns, setTurns] = useState<Turn[]>([]), [results, setResults] = useState<Result[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [configured, setConfigured] = useState<boolean | null>(null), [session, setSession] = useState(0), [practiceProblem, setPracticeProblem] = useState<Content|null>(null), [mastery, setMastery] = useState<Record<string, Mastery>>({});
     useEffect(() => { fetch('/api/status').then(r => r.json()).then(s => { const status = s as { liveConfigured: boolean }; setConfigured(status.liveConfigured); }).catch(() => { setConfigured(false); }); }, []);
+    const clientIdRef = useRef(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(Math.random()));
+    const busyRef = useRef(false);
+    const pendingSyncRef = useRef(false);
+    const problemRef = useRef('');
+    const photoRef = useRef<File|null>(null);
+    const practiceProblemRef = useRef<Content|null>(null);
+    const isProblemFocusedRef = useRef(false);
+    const lastProblemTypedAtRef = useRef(0);
+    const draftSyncTimerRef = useRef<ReturnType<typeof setTimeout>|null>(null);
+    const creatingThreadRef = useRef<Promise<number|null>|null>(null);
+    const resultsLenRef = useRef(0);
+    const guideLenRef = useRef(0);
+    useEffect(() => { busyRef.current = busy; }, [busy]);
+    useEffect(() => { problemRef.current = problem; }, [problem]);
+    useEffect(() => { photoRef.current = photo; }, [photo]);
+    useEffect(() => { practiceProblemRef.current = practiceProblem; }, [practiceProblem]);
+    useEffect(() => { resultsLenRef.current = results.length; }, [results.length]);
+    useEffect(() => { guideLenRef.current = guide.length; }, [guide.length]);
     const [syncReady, setSyncReady] = useState(false);
+    const [remoteSyncVersion, setRemoteSyncVersion] = useState(0);
     async function fetchRemoteImage(key: string|null|undefined): Promise<File|null> {
         if (!key) return null;
         try {
@@ -53,12 +73,19 @@ export default function Home() {
         } catch { return null; }
     }
     async function loadRemoteThreads(silentRefresh = false): Promise<boolean> {
+        if (silentRefresh && busyRef.current) {
+            pendingSyncRef.current = true;
+            return false;
+        }
+        const fetchId = ++syncFetchIdRef.current;
         try {
-            const res = await fetch('/api/threads');
+            const res = await fetch('/api/threads', { cache: 'no-store' });
             const data = await res.json().catch(() => ({})) as { workspaceId?: string; threads?: RemoteThread[]; persistenceAvailable?: boolean; error?: string };
+            if (fetchId !== syncFetchIdRef.current) return false;
             if (data.workspaceId) setWorkspaceId(data.workspaceId);
             else {
-                const ws = await fetch('/api/workspace').then(r => r.json()).catch(() => ({})) as { workspaceId?: string };
+                const ws = await fetch('/api/workspace', { cache: 'no-store' }).then(r => r.json()).catch(() => ({})) as { workspaceId?: string };
+                if (fetchId !== syncFetchIdRef.current) return false;
                 if (ws.workspaceId) setWorkspaceId(ws.workspaceId);
             }
             if (!res.ok) {
@@ -75,20 +102,58 @@ export default function Home() {
                 guide: [], guideTurns: [], hintLevel: 0,
                 practiceState: t.practiceState ?? null,
             })));
-            setThreads(restored);
+            if (fetchId !== syncFetchIdRef.current) return false;
             if (silentRefresh) {
+                setThreads(prev => [...restored, ...prev.filter(t => t.id < 0)]);
                 const active = restored.find(t => t.id === threadId.current);
                 if (active) {
                     setActiveProblem(active.activeProblem);
                     setResults(active.results);
                     setTurns(active.turns);
-                    if (!problem.trim()) setProblem(active.problem);
-                    if (active.practiceState && practiceProblem === null) {
-                        setPracticeProblem(active.practiceState.source);
+                    if (active.photoKey !== activePhotoKeyRef.current) {
+                        activePhotoKeyRef.current = active.photoKey ?? null;
+                        setActivePhoto(active.photo);
                     }
+                    if (!photoRef.current && active.draftPhotoKey !== draftPhotoKeyRef.current) {
+                        draftPhotoKeyRef.current = active.draftPhotoKey ?? null;
+                        setPhoto(active.draftPhoto);
+                    }
+                    if (canApplyRemoteProblemText({
+                        isFocused: isProblemFocusedRef.current,
+                        lastTypedAt: lastProblemTypedAtRef.current,
+                        now: Date.now(),
+                    })) {
+                        setProblem(active.problem);
+                    }
+                } else if (threadId.current > 0) {
+                    if (restored.length > 0) {
+                        const next = restored[0];
+                        threadId.current = next.id; draftPhotoKeyRef.current = next.draftPhotoKey ?? null; activePhotoKeyRef.current = next.photoKey ?? null;
+                        setProblem(next.problem); setPhoto(next.draftPhoto); setActiveProblem(next.activeProblem); setActivePhoto(next.photo); setResults(next.results); setTurns(next.turns);
+                        setPracticeProblem(next.practiceState ? next.practiceState.source : null);
+                    } else {
+                        threadId.current = -(++localCount.current); draftPhotoKeyRef.current = null; activePhotoKeyRef.current = null;
+                        setProblem(''); setPhoto(null); setActiveProblem(''); setActivePhoto(null); setResults([]); setTurns([]); setPracticeProblem(null);
+                    }
+                    setSession(n => n + 1);
+                } else if (
+                    restored.length > 0 &&
+                    !problemRef.current.trim() &&
+                    !photoRef.current &&
+                    resultsLenRef.current === 0 &&
+                    guideLenRef.current === 0 &&
+                    practiceProblemRef.current === null
+                ) {
+                    const next = restored[restored.length - 1];
+                    threadId.current = next.id; draftPhotoKeyRef.current = next.draftPhotoKey ?? null; activePhotoKeyRef.current = next.photoKey ?? null;
+                    setProblem(next.problem); setPhoto(next.draftPhoto); setActiveProblem(next.activeProblem); setActivePhoto(next.photo); setResults(next.results); setTurns(next.turns);
+                    setSession(n => n + 1);
                 }
+                setRemoteSyncVersion(v => v + 1);
                 return true;
             }
+            setThreads(restored);
+            setRemoteSyncVersion(v => v + 1);
             if (restored.length > 0) {
                 const local = await loadSavedThreads<Thread>(STORAGE_KEY).catch(() => null);
                 const active = (typeof local?.activeId === 'number' ? restored.find(t => t.id === local.activeId) : undefined) ?? restored[0];
@@ -106,14 +171,26 @@ export default function Home() {
     async function persistThread(targetId: number, payload: { title: string; problem: string; activeProblem: string; results: Result[]; turns: Turn[]; photoKey: string|null; draftPhotoKey: string|null }) {
         if (!remoteRef.current) return;
         try {
+            if (targetId <= 0 && creatingThreadRef.current) {
+                const existingId = await creatingThreadRef.current;
+                if (existingId && existingId > 0) {
+                    await fetch(`/api/threads/${existingId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current }, body: JSON.stringify(payload) });
+                    return;
+                }
+            }
             if (targetId > 0) {
-                await fetch(`/api/threads/${targetId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                await fetch(`/api/threads/${targetId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current }, body: JSON.stringify(payload) });
                 return;
             }
-            const res = await fetch('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-            if (!res.ok) return;
-            const data = await res.json() as { thread?: { id: number } };
-            const createdId = data.thread?.id;
+            const createPromise = (async (): Promise<number|null> => {
+                const res = await fetch('/api/threads', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current }, body: JSON.stringify(payload) });
+                if (!res.ok) return null;
+                const data = await res.json() as { thread?: { id: number } };
+                return data.thread?.id ?? null;
+            })();
+            creatingThreadRef.current = createPromise;
+            const createdId = await createPromise;
+            creatingThreadRef.current = null;
             if (!createdId) return;
             if (threadId.current === targetId) threadId.current = createdId;
             setThreads(prev => {
@@ -121,9 +198,13 @@ export default function Home() {
                 if (!exists) return [...prev, { id: createdId, ...payload, photo: activePhoto, draftPhoto: photo, guide, guideTurns, hintLevel }];
                 return prev.map(t => t.id === targetId ? { ...t, id: createdId } : t);
             });
-        } catch { /* keep local copy on transient network error */ }
+        } catch { creatingThreadRef.current = null; /* keep local copy on transient network error */ }
     }
     function syncDraftToServer(nextProblem = problem, nextDraftKey = draftPhotoKeyRef.current) {
+        if (draftSyncTimerRef.current) {
+            clearTimeout(draftSyncTimerRef.current);
+            draftSyncTimerRef.current = null;
+        }
         const currentId = threadId.current;
         if (!remoteRef.current) return;
         if (currentId <= 0 && !nextProblem.trim() && !nextDraftKey) return;
@@ -134,6 +215,13 @@ export default function Home() {
             results: current?.results ?? results, turns: current?.turns ?? turns,
             photoKey: activePhotoKeyRef.current, draftPhotoKey: nextDraftKey,
         });
+    }
+    function scheduleDraftSync(nextProblem: string) {
+        if (draftSyncTimerRef.current) clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = setTimeout(() => {
+            draftSyncTimerRef.current = null;
+            syncDraftToServer(nextProblem, draftPhotoKeyRef.current);
+        }, 400);
     }
     useEffect(() => {
         let cancelled = false;
@@ -162,17 +250,61 @@ export default function Home() {
         void init();
         return () => { cancelled = true; };
     }, []);
-    // Pick up changes made in another tab or device whenever this one comes back into view.
+    // Subscribe to live Durable Object broadcasts and fall back to focus/visibility refresh.
     useEffect(() => {
         if (!syncReady) return;
+        let closed = false;
+        let ws: WebSocket | null = null;
+        let retryMs = 1000;
+        let openedOnce = false;
+        let failedAttempts = 0;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const connect = () => {
+            if (closed) return;
+            const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${proto}//${window.location.host}/api/sync?clientId=${encodeURIComponent(clientIdRef.current)}`);
+            ws.onopen = () => {
+                const reconnected = openedOnce;
+                openedOnce = true; failedAttempts = 0; retryMs = 1000;
+                if (reconnected) void loadRemoteThreads(true);
+            };
+            ws.onmessage = (event) => {
+                try {
+                    const msg = JSON.parse(String(event.data)) as { type?: string; senderId?: string | null };
+                    if (msg.type === 'threads_updated' && msg.senderId !== clientIdRef.current) {
+                        void loadRemoteThreads(true);
+                    }
+                } catch { /* ignore malformed broadcast */ }
+            };
+            ws.onclose = () => {
+                if (closed) return;
+                if (!openedOnce && ++failedAttempts >= 2) return;
+                timer = setTimeout(connect, retryMs);
+                retryMs = Math.min(retryMs * 2, 30000);
+            };
+            ws.onerror = () => { ws?.close(); };
+        };
+
         const refresh = () => { if (document.visibilityState === 'visible') void loadRemoteThreads(true); };
+
+        connect();
         window.addEventListener('focus', refresh);
         document.addEventListener('visibilitychange', refresh);
         return () => {
+            closed = true;
+            if (timer) clearTimeout(timer);
+            ws?.close();
             window.removeEventListener('focus', refresh);
             document.removeEventListener('visibilitychange', refresh);
         };
-    }, [syncReady]);
+    }, [syncReady, workspaceId]);
+    useEffect(() => {
+        if (!busy && pendingSyncRef.current && syncReady) {
+            pendingSyncRef.current = false;
+            void loadRemoteThreads(true);
+        }
+    }, [busy, syncReady]);
     useEffect(() => {
         if (!hydrated.current) return;
         const snapshot = threads.map(t => (t.id === threadId.current ? { ...t, problem, draftPhoto: photo } : t));
@@ -206,7 +338,7 @@ export default function Home() {
         if (!remoteRef.current || currentId <= 0) return;
         void fetch(`/api/threads/${currentId}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current },
             body: JSON.stringify({ practiceState: nextPracticeState }),
         }).catch(() => {});
     }
@@ -220,7 +352,7 @@ export default function Home() {
         if (id > 0) {
             void fetch(`/api/threads/${id}`, {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientIdRef.current },
                 body: JSON.stringify({ title: nextTitle }),
             });
             return;
@@ -239,7 +371,7 @@ export default function Home() {
     function deleteThread(id: number) {
         const remaining = threads.filter(t => t.id !== id);
         setThreads(remaining);
-        if (id > 0 && remoteRef.current) void fetch(`/api/threads/${id}`, { method: 'DELETE' });
+        if (id > 0 && remoteRef.current) void fetch(`/api/threads/${id}`, { method: 'DELETE', headers: { 'X-Client-Id': clientIdRef.current } });
         if (id !== threadId.current) return;
         requestId.current++; setBusy(false); setPending(''); setError(''); setPracticeProblem(null); setQuestion(''); setGuideInput(''); setSession(n => n + 1);
         if (remaining.length > 0) {
@@ -469,6 +601,7 @@ export default function Home() {
                             problem={practiceProblem}
                             mastery={mastery}
                             initialState={threads.find(t => t.id === threadId.current)?.practiceState ?? null}
+                            syncVersion={remoteSyncVersion}
                             onStateChange={savePracticeState}
                             onResult={recordResult}
                             onExit={() => setPracticeProblem(null)}
@@ -533,8 +666,17 @@ export default function Home() {
                                     placeholder={mode === 'evaluate' ? (photo ? "Optional: e.g. Check question 3." : "Type your problem, then your steps and answer.") : photo ? "Optional: e.g. Explain question 3." : "Type your problem here."}
                                     maxLength={9000}
                                     value={problem}
-                                    onChange={e => setProblem(e.target.value)}
-                                    onBlur={() => syncDraftToServer()}
+                                    onFocus={() => { isProblemFocusedRef.current = true; }}
+                                    onChange={e => {
+                                        const next = e.target.value;
+                                        lastProblemTypedAtRef.current = Date.now();
+                                        setProblem(next);
+                                        scheduleDraftSync(next);
+                                    }}
+                                    onBlur={() => {
+                                        isProblemFocusedRef.current = false;
+                                        syncDraftToServer();
+                                    }}
                                     disabled={busy}
                                 />
                                 <div className="input-caption">

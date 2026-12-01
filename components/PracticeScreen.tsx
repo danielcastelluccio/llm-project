@@ -12,6 +12,7 @@ import type {PracticeBatch} from '../lib/practice/contract';
 import {guideMessage,MAX_HINT_LEVEL,type GuideAction,type GuideEntry,type GuideResponse} from '../lib/guide/contract';
 import {INITIAL_MASTERY,LEVELS,MAX_HINTS,batchLevels,levelForMastery,masteryLabel,pickNext,guidedScore,problemScore,skillKey,updateMastery,type Mastery} from '../lib/practice/mastery';
 import {recordWeak,resolveWeak,topWeak,type Weak} from '../lib/practice/weak';
+import {nextPracticeItemId,resolveDeferredPracticeSync,restorePracticeState} from '../lib/practice/sync';
 type Evaluation={response:TutorResponse;interpretation:Interpretation;review:Review|null};
 // basis is the weak-spot signature the problem was generated for; targeted are the weak spots it was built to practice.
 type Item={id:number;level:number;variation:string;basis:string;targeted:string[];question:Content};
@@ -66,14 +67,32 @@ function TutorBody({response}:{response:TutorResponse}) {
         </>
     );
 }
-export default function PracticeScreen({problem:source,mastery,initialState,onStateChange,onResult,onExit}:{problem:Content;mastery:Record<string,Mastery>;initialState?:PersistedPracticeState|null;onStateChange?:(state:PersistedPracticeState)=>void;onResult:(skill:string,level:number,score:number)=>void;onExit:()=>void}) {
+export default function PracticeScreen({problem:source,mastery,initialState,syncVersion,onStateChange,onResult,onExit}:{problem:Content;mastery:Record<string,Mastery>;initialState?:PersistedPracticeState|null;syncVersion?:number;onStateChange?:(state:PersistedPracticeState)=>void;onResult:(skill:string,level:number,score:number)=>void;onExit:()=>void}) {
     const problem=plainText(source);
-    const [s,setS]=useState<State>(()=>initialState?{skill:initialState.skill,startScore:initialState.startScore,pool:initialState.pool,current:initialState.current?{...initialState.current,photo:null,checkedPhoto:null,busy:false}:null,done:initialState.done,weak:initialState.weak}:{skill:'',startScore:null,pool:[],current:null,done:[],weak:[]});
+    const [s,setS]=useState<State>(()=>initialState?restorePracticeState<State>(initialState):{skill:'',startScore:null,pool:[],current:null,done:[],weak:[]});
     const [fetching,setFetching]=useState(false),[fetchError,setFetchError]=useState(''),[summary,setSummary]=useState(false);
-    const latest=useRef(s),nextId=useRef(initialState?Math.max(0,...initialState.pool.map(p=>p.id+1),initialState.current?initialState.current.item.id+1:0):0),onStateChangeRef=useRef(onStateChange);
+    const latest=useRef(s),nextId=useRef(nextPracticeItemId(initialState)),onStateChangeRef=useRef(onStateChange),skipNextEmitRef=useRef(false),lastSyncVersionRef=useRef(syncVersion??0),latestSyncVersionRef=useRef(syncVersion??0);
     useEffect(()=>{latest.current=s;},[s]);
     useEffect(()=>{onStateChangeRef.current=onStateChange;},[onStateChange]);
+    useEffect(()=>{if(syncVersion!==undefined)latestSyncVersionRef.current=syncVersion;},[syncVersion]);
+    const runBusy=Boolean(s.current?.busy);
     useEffect(()=>{
+        const decision=resolveDeferredPracticeSync({
+            syncVersion,
+            lastAppliedVersion:lastSyncVersionRef.current,
+            fetching,
+            local:latest.current,
+            remote:initialState,
+        });
+        if(!decision.apply||!decision.state)return;
+        lastSyncVersionRef.current=decision.nextAppliedVersion;
+        nextId.current=Math.max(nextId.current,nextPracticeItemId(initialState));
+        skipNextEmitRef.current=true;
+        if(decision.state.current)setSummary(false);
+        setS(decision.state);
+    },[syncVersion,initialState,fetching,runBusy]);
+    useEffect(()=>{
+        if(skipNextEmitRef.current){skipNextEmitRef.current=false;return;}
         if(!onStateChangeRef.current||(!s.current&&s.pool.length===0&&s.done.length===0))return;
         onStateChangeRef.current({source,skill:s.skill,startScore:s.startScore,pool:s.pool,current:s.current?{...s.current,photo:null,checkedPhoto:null,busy:false}:null,done:s.done,weak:s.weak});
     },[s,source]);
@@ -94,6 +113,7 @@ export default function PracticeScreen({problem:source,mastery,initialState,onSt
                 const weakSpots=topWeak(weak,WEAK_TARGETS),basis=signature(weak);
                 const data=await post<PracticeBatch>('/api/practice',{problem,levels:batchLevels(target),skill:skill||undefined,avoid,avoidVariations,weakSpots},'Could not create practice problems.');
                 const items=data.problems.map(p=>({id:nextId.current++,level:p.level,variation:p.variation,basis,targeted:weakSpots,question:p.question}));
+                if(latestSyncVersionRef.current!==lastSyncVersionRef.current)return;
                 setS(prev=>{
                     const next={...prev,skill:prev.skill||data.skill,startScore:prev.startScore??(mastery[skillKey(data.skill)]??INITIAL_MASTERY).score,pool:[...prev.pool.filter(item=>isFresh(item,prev.weak,target)),...items]};
                     return prev.current?next:startNext(next,target);

@@ -1,10 +1,25 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "math-tutor",
-  "main": ".open-next/worker.js",
-  "compatibility_date": "2026-01-01",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WORKSPACE_SYNC",
+        "class_name": "WorkspaceSync",
+        "script_name": "math-tutor-sync"
+      }
+    ]
+  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -13,5 +28,10 @@
       "migrations_dir": "drizzle"
     }
   ],
-  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "mathtutor" }]
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "mathtutor"
+    }
+  ]
 }

@@ -4,14 +4,20 @@ import { isSameOrigin } from '../origin';
 const COOKIE_NAME = 'mt_workspace';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function getSecret(): Promise<string> {
-  return (await getEnvVar('WORKSPACE_SECRET')) || (await getEnvVar('OPENAI_API_KEY')) || 'math-tutor-local-workspace-secret';
+async function getSecret(env?: Partial<CloudflareEnv>): Promise<string> {
+  return (
+    (typeof env?.WORKSPACE_SECRET === 'string' && env.WORKSPACE_SECRET) ||
+    (typeof env?.OPENAI_API_KEY === 'string' && env.OPENAI_API_KEY) ||
+    (await getEnvVar('WORKSPACE_SECRET')) ||
+    (await getEnvVar('OPENAI_API_KEY')) ||
+    'math-tutor-local-workspace-secret'
+  );
 }
 
-async function sign(value: string): Promise<string> {
+async function sign(value: string, env?: Partial<CloudflareEnv>): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(await getSecret()),
+    new TextEncoder().encode(await getSecret(env)),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -44,14 +50,14 @@ export function isValidWorkspaceId(id: unknown): id is string {
   return typeof id === 'string' && UUID_RE.test(id.trim());
 }
 
-export async function getWorkspaceId(request: Request): Promise<{ id: string; isNew: boolean }> {
+export async function getWorkspaceId(request: Request, env?: Partial<CloudflareEnv>): Promise<{ id: string; isNew: boolean }> {
   const raw = parseCookies(request.headers.get('cookie'))[COOKIE_NAME];
   if (raw) {
     const dot = raw.lastIndexOf('.');
     if (dot > 0) {
       const id = raw.slice(0, dot);
       const sig = raw.slice(dot + 1);
-      if (isValidWorkspaceId(id) && timingSafeEqual(sig, await sign(id))) {
+      if (isValidWorkspaceId(id) && timingSafeEqual(sig, await sign(id, env))) {
         return { id, isNew: false };
       }
     }

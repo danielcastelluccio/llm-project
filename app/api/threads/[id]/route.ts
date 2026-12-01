@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { getBucket, getDb } from '../../../../db';
 import { threads } from '../../../../db/schema';
 import { serializeThread, threadFields } from '../../../../lib/threads';
+import { notifyWorkspaceSync } from '../../../../lib/sync/notify';
 import { checkSameOrigin, getWorkspaceId, setWorkspaceCookie } from '../../../../lib/workspace/session';
 
 type Context = { params: Promise<{ id: string }> };
@@ -32,6 +33,7 @@ export async function PATCH(request: Request, context: Context) {
     .where(and(eq(threads.id, ctx.id), eq(threads.userId, ctx.workspaceId)))
     .returning();
   if (!row) return Response.json({ error: 'Thread not found.' }, { status: 404, headers: ctx.headers });
+  await notifyWorkspaceSync(ctx.workspaceId, request.headers.get('x-client-id'));
   return Response.json({ thread: serializeThread(row) }, { headers: ctx.headers });
 }
 
@@ -43,5 +45,6 @@ export async function DELETE(request: Request, context: Context) {
   if (!row) return Response.json({ error: 'Thread not found.' }, { status: 404, headers: ctx.headers });
   const keys = [row.photoKey, row.draftPhotoKey].filter((k): k is string => Boolean(k));
   if (keys.length) await (await getBucket()).delete(keys);
+  await notifyWorkspaceSync(ctx.workspaceId, request.headers.get('x-client-id'));
   return Response.json({ ok: true }, { headers: ctx.headers });
 }
